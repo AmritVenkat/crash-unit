@@ -45,7 +45,7 @@ a { color: var(--route); }
 .slab .word { font-size: 2.6rem; font-weight: 700; line-height: 1; letter-spacing: -.01em; }
 .slab .what { font-size: .9rem; }
 .info { padding: .9rem 1rem 1rem; }
-.info h3 { margin: 0 0 .1rem; font-size: 1.1rem; }
+.info h2, .info h3 { margin: 0 0 .1rem; font-size: 1.1rem; }
 .info .sub { color: var(--muted); font-size: .86rem; margin: 0 0 .7rem; }
 .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: 0 0 .8rem; }
 .nums div { border-left: 2px solid var(--line); padding-left: .55rem; }
