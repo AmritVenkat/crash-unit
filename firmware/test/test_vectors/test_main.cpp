@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "cs_comms.h"
 #include "cs_detector.h"
 
 using namespace cs;
@@ -106,6 +107,21 @@ static void run_vector(const std::string& name, const std::string& profile) {
       TEST_ASSERT_EQUAL_INT_MESSAGE(e.prebuffer_len, g.data.prebuffer_len, msg);
     }
   }
+  // SMS must be byte-identical to the Python encoder
+  std::ifstream sms_f(vec_dir() + "/" + name + ".sms");
+  std::string want;
+  for (const Event& g : got) {
+    if (g.kind != Kind::ALERT) continue;
+    TEST_ASSERT_TRUE(static_cast<bool>(std::getline(sms_f, want)));
+    AlertMsg m = makeAlertMsg(g, profileId(profile), "CU-0001", 1797000000L + (long)std::floor(g.t));
+    char text[170];
+    int n = encodeSms(m, text, sizeof text);
+    TEST_ASSERT_TRUE(n > 0 && n <= 160);
+    std::snprintf(msg, sizeof msg, "%s SMS", name.c_str());
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(want.c_str(), text, msg);
+    char json[1024];
+    TEST_ASSERT_TRUE(buildJson(m, json, sizeof json) > 0);
+  }
   g_vectors++;
 }
 
@@ -126,9 +142,50 @@ static void test_classify_boundaries() {
   TEST_ASSERT_EQUAL(Severity::GREEN, classify(0, 0, false, 0, true, false));
 }
 
+static int g_http_calls, g_sms_calls;
+static double g_http_times[16];
+static int g_http_n;
+static double g_now;
+static bool http_fail(const AlertMsg&) {
+  if (g_http_n < 16) g_http_times[g_http_n++] = g_now;
+  g_http_calls++;
+  return false;
+}
+static bool sms_ok(const char* text) {
+  g_sms_calls++;
+  return std::strncmp(text, "CS1;", 4) == 0;
+}
+
+static void test_outbox_schedule_matches_python() {
+  Outbox ob;
+  AlertMsg m{};
+  std::snprintf(m.event_id, 9, "abcd1234");
+  m.d.direction = 'F';
+  m.d.lat = NAN;
+  m.d.fix_age_s = NAN;
+  TEST_ASSERT_TRUE(ob.enqueue(m, 0));
+  TEST_ASSERT_FALSE(ob.enqueue(m, 0));  // duplicate suppressed
+  for (int t = 0; t < 200; t++) {
+    g_now = t;
+    ob.tick(t, http_fail, sms_ok);
+  }
+  const double want[] = {0, 5, 15, 35, 75, 135};
+  for (int i = 0; i < 6; i++) TEST_ASSERT_EQUAL_DOUBLE(want[i], g_http_times[i]);
+  TEST_ASSERT_EQUAL_INT(1, g_sms_calls);
+}
+
+static void test_event_id_matches_python() {
+  char id[9];
+  makeEventId("CU-0001", 1797000000L, id);
+  // python: f"{zlib.crc32(b'CU-0001:1797000000'):08x}"
+  TEST_ASSERT_EQUAL_STRING("003e1905", id);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_classify_boundaries);
   RUN_TEST(test_all_vectors);
+  RUN_TEST(test_outbox_schedule_matches_python);
+  RUN_TEST(test_event_id_matches_python);
   return UNITY_END();
 }

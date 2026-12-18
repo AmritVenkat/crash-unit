@@ -17,11 +17,15 @@ sys.path[:0] = [str(ROOT / "sim"), str(ROOT)]
 
 from crashsense.detector import Detector, Sample, run_trace  # noqa: E402
 from crashsense.flags import flags_to_bits  # noqa: E402
+from crashsense.payload import build_payload  # noqa: E402
+from crashsense.sms import encode_sms  # noqa: E402
 from synth import crash, hard_brake, pothole, unit_drop  # noqa: E402
 
 OUT = ROOT / "tests" / "vectors"
 COLS = "t,ax,ay,az,gx,gy,gz,hax,hay,haz,speed,lat,lon,fix_age,ext_power,btn"
 BTN = {None: 0, "cancel": 1, "sos": 2}
+DEVICE_ID = "CU-0001"
+EPOCH0 = 1797000000  # fixed fake GPS epoch at t = 0 (2026-12-11 UTC)
 
 
 def _pre_t(profile, trace):
@@ -103,6 +107,8 @@ def main():
                             f"{d['peak_g']!r},{flags_to_bits(d['flags'])},{len(d['prebuffer'])}\n")
                 else:
                     f.write(f"{e.kind},{e.t!r},{e.severity},0,-,0,0,0,0\n")
+        sms = [encode_sms(build_payload(e, DEVICE_ID, EPOCH0 + int(e.t))) for e in ev if e.kind == "ALERT"]
+        (OUT / f"{name}.sms").write_text("".join(x + "\n" for x in sms), newline="\n")
         index.append(f"{name} {profile}")
         print(f"{name:20s} {profile:12s} {[e.kind + ':' + e.severity for e in ev]}")
     (OUT / "index.txt").write_text("\n".join(index) + "\n")
