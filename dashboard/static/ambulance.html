@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crash alert – ambulance crew (read-only)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-mode="ambulance">
+  <div class="crew">
+    <header class="top">
+      <h1>Current job</h1>
+      <p>Ambulance crew view, read-only. The dispatcher assigns and changes jobs.</p>
+      <span class="live" id="live">Waiting for server…</span>
+    </header>
+    <main class="stage">
+      <div id="map" role="region" aria-label="Map"></div>
+      <section class="detail" id="detail" hidden aria-live="polite">
+        <div class="slab"><span class="word" id="d-sev"></span><span class="what" id="d-what"></span></div>
+        <div class="info">
+          <h3 id="d-title"></h3>
+          <p class="sub" id="d-sub"></p>
+          <dl class="nums">
+            <div><dt>Delta-V</dt><dd id="d-dv"></dd></div>
+            <div><dt>Peak</dt><dd id="d-pg"></dd></div>
+            <div><dt>Impacts</dt><dd id="d-n"></dd></div>
+          </dl>
+          <ul class="chips" id="d-res" aria-label="Resources"></ul>
+          <ul class="notes" id="d-notes"></ul>
+          <p class="dest" id="d-dest"></p>
+          <p class="fine">Shows the newest alert. Hospitals: static data. Route: estimate, dispatcher decides.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

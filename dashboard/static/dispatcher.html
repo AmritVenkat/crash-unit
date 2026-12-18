@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crash alerts – dispatcher</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-mode="dispatcher">
+  <div class="shell">
+    <header class="top">
+      <h1>Crash alerts</h1>
+      <p>Dispatcher view. Severity is a heuristic estimate from the vehicle unit. Call back to verify before you dispatch.</p>
+      <span class="live" id="live">Waiting for server…</span>
+    </header>
+    <nav class="queue" aria-label="Incoming incidents">
+      <h2>Incoming, newest first</h2>
+      <div id="list"></div>
+      <p class="empty" id="empty">No alerts yet. To send a simulated crash, run:<br>
+        <code>python sim/replay.py --scenario car_red --post http://localhost:8000</code></p>
+    </nav>
+    <main class="stage">
+      <div id="map" role="region" aria-label="Map"></div>
+      <section class="detail" id="detail" hidden aria-live="polite">
+        <div class="slab"><span class="word" id="d-sev"></span><span class="what" id="d-what"></span></div>
+        <div class="info">
+          <h3 id="d-title"></h3>
+          <p class="sub" id="d-sub"></p>
+          <dl class="nums">
+            <div><dt>Delta-V</dt><dd id="d-dv"></dd></div>
+            <div><dt>Peak</dt><dd id="d-pg"></dd></div>
+            <div><dt>Impacts</dt><dd id="d-n"></dd></div>
+          </dl>
+          <ul class="chips" id="d-res" aria-label="Resources to send"></ul>
+          <ul class="notes" id="d-notes"></ul>
+          <p class="dest" id="d-dest"></p>
+          <div class="actions">
+            <button class="btn" id="d-call" type="button">Call-back to verify</button>
+            <span class="status" id="d-status"></span>
+          </div>
+          <p class="fine">Hospitals: static data (OpenStreetMap snapshot, trauma capability unverified). Route: estimate, dispatcher decides. Call-back is simulated in this demo.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
