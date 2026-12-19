@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d2633">
+  <title>Ambulance crew</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+  <link rel="stylesheet" href="/static/crew.css">
+</head>
+<body>
+  <main class="crew">
+    <header>
+      <h1 id="unit">Ambulance crew</h1>
+      <p class="conn" id="conn" role="status">Connecting…</p>
+    </header>
+
+    <section id="pick" hidden>
+      <p>Which ambulance is this phone in?</p>
+      <ul id="units" class="units"></ul>
+    </section>
+
+    <section id="me" hidden>
+      <p class="state"><span id="state"></span> <span class="muted" id="where"></span></p>
+
+      <article class="offer" id="offer" hidden aria-live="assertive">
+        <h2>New job</h2>
+        <p class="big"><span class="sev" id="o-sev"></span> <span id="o-what"></span></p>
+        <p id="o-dist"></p>
+        <p class="count">Answer within <b id="o-left"></b> s</p>
+        <div class="two">
+          <button type="button" class="yes" id="o-accept">Accept</button>
+          <button type="button" class="no" id="o-decline">Decline</button>
+        </div>
+      </article>
+
+      <article class="job" id="job" hidden>
+        <h2>Current job <span class="muted" id="j-id"></span></h2>
+        <p class="big"><span class="sev" id="j-sev"></span> <span id="j-what"></span></p>
+        <dl id="j-facts"></dl>
+        <div class="nav">
+          <a class="btn" id="j-nav-crash" target="_blank" rel="noopener">Navigate to crash</a>
+          <a class="btn" id="j-nav-hosp" target="_blank" rel="noopener">Navigate to hospital</a>
+        </div>
+        <div class="steps" id="steps"></div>
+      </article>
+
+      <p class="idle" id="idle">No job. Keep this page open: a new job appears here with a sound and vibration.</p>
+
+      <section class="gps">
+        <button type="button" id="gps">Share live location</button>
+        <button type="button" id="sound" class="quiet">Turn on alert sound</button>
+        <p class="muted" id="gps-state">Location not shared. The map shows a simulated position.</p>
+      </section>
+      <p class="fine">Demo: severity is an estimate from the vehicle unit. The dispatcher can re-assign at any time.</p>
+    </section>
+  </main>
+  <script src="/static/crew.js"></script>
+</body>
+</html>

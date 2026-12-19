@@ -169,7 +169,8 @@ def test_dispatcher_view_has_callback_and_labels(client):
 
 
 # ---- admin workflow: assignment, status, log ----
-def _post_red(client):
+def _post_red(client, auto=False):
+    client.post("/api/settings", json={"auto_dispatch": auto})
     p = {"event_id": "a1b2c3d4", "severity": "RED", "vehicle_type": "car", "lat": CRASH[0], "lon": CRASH[1],
          "epoch": 1797000000, "flags": [], "delta_v_kmh": 40.0, "peak_g": 25.0}
     return client.post("/api/incidents", json=p).json()
@@ -182,10 +183,10 @@ def test_admin_page_served(client):
 
 def test_new_alert_is_logged_with_suggestion_route_and_unit(client):
     inc = _post_red(client)
-    kinds = [e["kind"] for e in client.get("/api/log").json()]
-    assert kinds[:3] == ["alert", "suggest", "route"]
+    kinds = [e["kind"] for e in client.get("/api/log").json() if e["event_id"]]
+    assert kinds[:2] == ["alert", "suggest"]
     assert inc["suggested_unit"] == "AMB-01"  # demo base Sriperumbudur is nearest to CRASH
-    assert [e["kind"] for e in inc["timeline"]] == ["alert", "suggest", "route"]
+    assert [e["kind"] for e in inc["timeline"]][:2] == ["alert", "suggest"]
 
 
 def test_assign_status_close_frees_unit(client):
@@ -227,6 +228,7 @@ def test_reset_clears_log_and_fleet(client):
     client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"})
     client.delete("/api/incidents")
     assert [e["kind"] for e in client.get("/api/log").json()] == ["reset"]
+    client.post("/api/settings", json={"auto_dispatch": False})
     assert all(u["status"] == "available" for u in client.get("/api/units").json())
 
 
@@ -238,3 +240,119 @@ def test_suggestion_updates_when_unit_taken(client):
     assert client.get("/api/incidents/ffff0000").json()["suggested_unit"] == "AMB-01"
     client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"})
     assert client.get("/api/incidents/ffff0000").json()["suggested_unit"] != "AMB-01"
+
+
+
+# ---- automatic nearest-unit offers, simulated drive, crew GPS ----
+VELLORE_CRASH = (12.9300, 79.1500)      # near the Vellore demo base (AMB-03)
+POONAMALLEE_CRASH = (13.0450, 80.0800)  # near the Poonamallee demo base (AMB-04)
+
+
+@pytest.fixture
+def live(hosp_csv):
+    clk = {"t": 1000.0}
+    app = create_app(hosp_csv, router=no_net_router, clock=lambda: clk["t"], background=False)
+    c = TestClient(app)
+
+    def advance(seconds, step=1.0):
+        t_end = clk["t"] + seconds
+        while clk["t"] < t_end:
+            clk["t"] += step
+            app.state.tick(clk["t"], step)
+    return c, advance
+
+
+def _crash(c, eid, where, sev="RED", veh="car"):
+    return c.post("/api/incidents", json={"event_id": eid, "severity": sev, "vehicle_type": veh,
+                                          "lat": where[0], "lon": where[1], "epoch": 1797000000, "flags": []}).json()
+
+
+def _unit(c, uid):
+    return next(u for u in c.get("/api/units").json() if u["id"] == uid)
+
+
+def test_offer_goes_to_nearest_unit_for_each_place(live):
+    c, _ = live
+    a = _crash(c, "aaaa0001", VELLORE_CRASH)
+    b = _crash(c, "bbbb0002", POONAMALLEE_CRASH)
+    assert a["offer_unit"] == "AMB-03"
+    assert b["offer_unit"] == "AMB-04"
+    assert _unit(c, "AMB-03")["status"] == "notified"
+
+
+def test_simulated_crew_accepts_drives_and_completes(live):
+    c, advance = live
+    _crash(c, "aaaa0001", VELLORE_CRASH)
+    advance(4)
+    inc = c.get("/api/incidents/aaaa0001").json()
+    assert inc["status"] == "dispatched" and inc["unit"] == "AMB-03"
+    start = _unit(c, "AMB-03")
+    assert start["status"] == "en route" and start["path"]
+    advance(30)
+    moved = _unit(c, "AMB-03")
+    assert (moved["lat"], moved["lon"]) != (start["lat"], start["lon"]) or c.get("/api/incidents/aaaa0001").json()["status"] != "dispatched"
+    advance(1200)
+    assert c.get("/api/incidents/aaaa0001").json()["status"] == "closed"
+    kinds = [e["text"] for e in c.get("/api/incidents/aaaa0001").json()["timeline"]]
+    assert any("on_scene" in t for t in kinds) and any("transporting" in t for t in kinds)
+    assert _unit(c, "AMB-03")["status"] == "available"
+
+
+def test_decline_and_timeout_move_offer_to_next_nearest(live):
+    c, advance = live
+    # crews of AMB-03 and the next nearest share GPS, so they do not auto-accept
+    for uid in ("AMB-03", "AMB-05", "AMB-02"):
+        u = _unit(c, uid)
+        c.post(f"/api/units/{uid}/position", json={"lat": u["lat"], "lon": u["lon"]})
+    _crash(c, "aaaa0001", VELLORE_CRASH)
+    assert c.get("/api/incidents/aaaa0001").json()["offer_unit"] == "AMB-03"
+    c.post("/api/units/AMB-03/decline")
+    second = c.get("/api/incidents/aaaa0001").json()["offer_unit"]
+    assert second not in (None, "AMB-03")
+    if _unit(c, second)["source"] == "gps":
+        advance(61)
+        third = c.get("/api/incidents/aaaa0001").json()
+        assert third["offer_unit"] not in (second, "AMB-03") or third["unit"] not in (None, second, "AMB-03")
+    assert any("did not answer" in e["text"] or "declined" in e["text"] for e in c.get("/api/log").json())
+
+
+def test_crew_accepts_and_gps_geofence_marks_on_scene(live):
+    c, _ = live
+    u = _unit(c, "AMB-03")
+    c.post("/api/units/AMB-03/position", json={"lat": u["lat"], "lon": u["lon"]})
+    _crash(c, "aaaa0001", VELLORE_CRASH)
+    assert c.post("/api/units/AMB-03/accept").status_code == 200
+    assert c.get("/api/incidents/aaaa0001").json()["status"] == "dispatched"
+    c.post("/api/units/AMB-03/position", json={"lat": VELLORE_CRASH[0] + 0.0005, "lon": VELLORE_CRASH[1]})
+    assert c.get("/api/incidents/aaaa0001").json()["status"] == "on_scene"
+    assert c.post("/api/units/AMB-03/position", json={"lat": 200, "lon": 0}).status_code == 400
+
+
+def test_green_and_unknown_location_not_auto_dispatched(live):
+    c, _ = live
+    g = _crash(c, "cccc0003", VELLORE_CRASH, sev="GREEN")
+    assert g["offer_unit"] is None
+    nofix = c.post("/api/incidents", json={"event_id": "dddd0004", "severity": "RED", "vehicle_type": "car",
+                                           "lat": None, "lon": None, "epoch": 1797000000, "flags": []}).json()
+    assert nofix["offer_unit"] is None
+    assert all(u["status"] == "available" for u in c.get("/api/units").json())
+
+
+def test_dispatcher_override_withdraws_offer(live):
+    c, _ = live
+    _crash(c, "aaaa0001", VELLORE_CRASH)
+    r = c.post("/api/incidents/aaaa0001/assign", json={"unit_id": "AMB-01"})
+    assert r.status_code == 200 and r.json()["unit"] == "AMB-01"
+    assert _unit(c, "AMB-03")["status"] == "available"
+
+
+def test_busy_units_queue_incident_until_one_frees(live):
+    c, advance = live
+    for i in range(5):
+        _crash(c, f"eeee000{i}", VELLORE_CRASH)
+    _crash(c, "ffff0009", VELLORE_CRASH)
+    assert c.get("/api/incidents/ffff0009").json()["waiting"] is True
+    c.post("/api/incidents/eeee0000/status", json={"status": "closed"})
+    advance(1)
+    inc = c.get("/api/incidents/ffff0009").json()
+    assert inc["offer_unit"] or inc["unit"]

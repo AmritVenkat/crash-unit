@@ -1,21 +1,31 @@
-"""Crash alert dashboard (FastAPI). No driver app.
+"""Crash alert dashboard (FastAPI).
 
 Run:  uvicorn dashboard.app:app --port 8000      (from the repo root)
-  /admin       control-room admin view: every incident, every field, unit assignment, full live log
-  /            dispatcher view (map first)
-  /ambulance   read-only ambulance crew view
-  /api/stream  Server-Sent Events: one message per log entry, pushed the moment it happens
-Incidents, the log and the demo fleet are held in memory (demo). Restarting the server clears them.
-Every log entry is also printed to the server terminal.
+  /admin        control room: every incident and field, live fleet map, dispatch, full live log
+  /crew/<id>    ambulance crew phone page: gets the job offer, accept/decline, shares live GPS
+  /             dispatcher view (map first);  /ambulance  read-only crew view (older)
+  /api/stream   Server-Sent Events: log entries (default event) and fleet positions (event: fleet)
+
+How an alert reaches an ambulance:
+  1. A RED or YELLOW alert with a location arrives (HTTP or SMS).
+  2. The nearest FREE unit (straight-line from its current position) is notified on its crew page.
+  3. The crew accepts within OFFER_TIMEOUT_S, or declines; on decline or timeout the next nearest is notified.
+     The dispatcher can assign any free unit by hand at any time (overrides the offer).
+  4. The unit drives to the crash, then the hospital, then back to base. A unit with a crew phone sharing GPS
+     moves with that phone and arrives by geofence; a unit without one is SIMULATED along the OSRM route.
+GREEN alerts and alerts without a location are never auto-dispatched: call back first.
+Everything is held in memory (demo). Every log entry is also printed to the server terminal.
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import json
 import os
 import pathlib
 import sys
+import time
 from typing import Callable
 
 from fastapi import Body, FastAPI, HTTPException, Request
@@ -28,47 +38,49 @@ if str(ROOT / "sim") not in sys.path:
 
 from crashsense.sms import decode_sms  # noqa: E402
 
-from . import routing  # noqa: E402
+from . import fleet, routing  # noqa: E402
 from .hospitals import haversine_km, load_hospitals  # noqa: E402
 from .rules import recommend  # noqa: E402
 
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
 DEFAULT_CSV = ROOT / "data" / "hospitals.csv"
 
-# Incident workflow. Statuses after "new" are entered by the dispatcher by hand: there is no crew app
-# or ambulance GPS in this demo.
 STATUSES = ["new", "acknowledged", "dispatched", "on_scene", "transporting", "at_hospital", "closed"]
 UNIT_STATE = {"dispatched": "en route", "on_scene": "on scene", "transporting": "transporting",
               "at_hospital": "at hospital"}
 
 _COLOURS = {"alert": "\033[91m", "merge": "\033[95m", "duplicate": "\033[90m", "suggest": "\033[96m",
-            "route": "\033[94m", "assign": "\033[93m", "status": "\033[92m", "callback": "\033[93m",
-            "note": "\033[97m", "reset": "\033[90m"}
+            "route": "\033[94m", "offer": "\033[33m", "assign": "\033[93m", "status": "\033[92m",
+            "unit": "\033[36m", "callback": "\033[93m", "note": "\033[97m", "reset": "\033[90m"}
 
 
 def _now():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _demo_fleet():
-    # ASSUMPTION: one demo ambulance per demo base. NOT a real 108 fleet.
-    return [{"id": f"AMB-{i + 1:02d}", "base": b["name"], "lat": b["lat"], "lon": b["lon"],
-             "status": "available", "incident": None} for i, b in enumerate(routing.AMBULANCE_BASES)]
-
-
 def _fmt_num(v, unit):
     return "?" if v is None else f"{v:g} {unit}"
 
 
-def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo: bool | None = None) -> FastAPI:
-    app = FastAPI(title="Crash unit dashboard (demo)")
+def _short(base: str) -> str:
+    return base.replace("Demo base - ", "")
+
+
+def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo: bool | None = None,
+               clock: Callable[[], float] = time.monotonic, background: bool = True) -> FastAPI:
     hospitals = load_hospitals(hospitals_csv)
     incidents: dict[str, dict] = {}
     log: list[dict] = []
-    units = _demo_fleet()
+    units = fleet.new_fleet()
+    settings = {"auto_dispatch": True}
     subscribers: set[asyncio.Queue] = set()
     if echo is None:
         echo = os.environ.get("CS_LOG_QUIET") != "1" and "pytest" not in sys.modules
+
+    # ------------------------------------------------------------------ broadcast + log
+    def broadcast(event: str, payload) -> None:
+        for q in list(subscribers):
+            q.put_nowait((event, payload))
 
     def emit(kind: str, text: str, eid: str | None = None) -> dict:
         entry = {"seq": len(log) + 1, "at": _now(), "kind": kind, "event_id": eid, "text": text}
@@ -78,32 +90,230 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         if echo:
             c = _COLOURS.get(kind, "")
             print(f"{c}[{entry['at'][11:19]}] {kind.upper():9} {eid or '-':8}  {text}\033[0m", flush=True)
-        for q in list(subscribers):
-            q.put_nowait(entry)
+        broadcast("log", entry)
         return entry
 
+    def fleet_view(with_path=True):
+        now = clock()
+        return [fleet.public(u, now, with_path) for u in units]
+
+    def push_fleet():
+        broadcast("fleet", fleet_view(with_path=False))
+
+    # ------------------------------------------------------------------ helpers
     def unit_by_id(uid):
         return next((u for u in units if u["id"] == uid), None)
 
-    def suggest_unit(inc):
-        free = [u for u in units if u["status"] == "available"]
-        if not free or inc.get("lat") is None:
-            return None
-        return min(free, key=lambda u: haversine_km(inc["lat"], inc["lon"], u["lat"], u["lon"]))["id"]
+    def need_unit(uid):
+        u = unit_by_id(uid)
+        if u is None:
+            raise HTTPException(404, "unknown unit")
+        return u
+
+    def need(eid):
+        if eid not in incidents:
+            raise HTTPException(404, "unknown incident")
+        return incidents[eid]
+
+    def has_loc(inc):
+        return inc.get("lat") is not None and inc.get("lon") is not None
+
+    def dist_km(u, inc):
+        return haversine_km(u["lat"], u["lon"], inc["lat"], inc["lon"])
+
+    def free_units(inc=None):
+        skip = set(inc.get("declined", [])) if inc else set()
+        return [u for u in units if u["status"] == "available" and not u["offer"] and u["id"] not in skip]
+
+    def nearest_free(inc):
+        free = free_units(inc)
+        return min(free, key=lambda u: dist_km(u, inc)) if free and has_loc(inc) else None
 
     def describe(inc):
-        where = "location unknown" if inc.get("lat") is None else f"{inc['lat']:.5f}, {inc['lon']:.5f}"
+        where = "location unknown" if not has_loc(inc) else f"{inc['lat']:.5f}, {inc['lon']:.5f}"
         return (f"{inc.get('severity')} {inc.get('vehicle_type')} at {where}; "
                 f"dV {_fmt_num(inc.get('delta_v_kmh'), 'km/h')}, peak {_fmt_num(inc.get('peak_g'), 'g')}, "
                 f"flags: {', '.join(inc.get('flags') or []) or 'none'}")
 
+    def hospital_of(inc):
+        return (inc.get("recommendation") or {}).get("hospital")
+
+    def route_unit(u, lat, lon, leg):
+        """Route from the unit's position. A SIMULATED unit drives along it; a GPS unit uses it for map and ETA."""
+        r = router([(u["lat"], u["lon"]), (lat, lon)])
+        fleet.set_path(u, r, leg)
+        return r
+
+    # ------------------------------------------------------------------ offers
+    def offer(inc, now):
+        eid = inc["event_id"]
+        u = nearest_free(inc)
+        if u is None:
+            if not inc.get("waiting"):
+                inc["waiting"] = True
+                emit("offer", "No free ambulance right now: will notify the first unit that becomes free "
+                     "(dispatcher can re-assign)", eid)
+            return
+        inc["waiting"] = False
+        u["status"] = "notified"
+        u["offer"] = {"incident": eid, "created": now, "expires": now + fleet.OFFER_TIMEOUT_S}
+        inc["offer_unit"] = u["id"]
+        who = "simulated crew" if u["source"] == "sim" else "crew phone"
+        emit("offer", f"Notified {u['id']} ({_short(u['base'])}): nearest free unit, {dist_km(u, inc):.1f} km "
+             f"straight-line. Waiting for {who} to accept ({fleet.OFFER_TIMEOUT_S} s)", eid)
+        push_fleet()
+
+    def withdraw(u, why=None):
+        o = u["offer"]
+        if not o:
+            return
+        inc = incidents.get(o["incident"])
+        u["offer"] = None
+        u["status"] = "available"
+        if inc and inc.get("offer_unit") == u["id"]:
+            inc["offer_unit"] = None
+        if why:
+            emit("offer", f"Offer to {u['id']} withdrawn: {why}", o["incident"])
+
+    def accept(u, now, who):
+        eid = u["offer"]["incident"]
+        inc = incidents[eid]
+        withdraw(u)
+        dispatch(inc, u, f"accepted by {who}", now)
+
+    def decline(u, now, reason):
+        eid = u["offer"]["incident"]
+        inc = incidents[eid]
+        inc.setdefault("declined", []).append(u["id"])
+        withdraw(u)
+        emit("offer", f"{u['id']} {reason}: notifying the next nearest unit", eid)
+        if inc["status"] != "closed" and not inc["unit"]:
+            offer(inc, now)
+
+    # ------------------------------------------------------------------ dispatch and workflow
+    def send_home(u, now):
+        u.update(status="available", incident=None, offer=None, returning=True, _dwell_until=None)
+        if u["source"] == "sim" and haversine_km(u["lat"], u["lon"], u["base_lat"], u["base_lon"]) > 0.05:
+            route_unit(u, u["base_lat"], u["base_lon"], "to_base")
+        else:
+            fleet.clear_path(u)
+            u["returning"] = False
+
+    def dispatch(inc, u, how, now):
+        eid = inc["event_id"]
+        if inc["unit"] and inc["unit"] != u["id"]:
+            old = unit_by_id(inc["unit"])
+            send_home(old, now)
+            emit("assign", f"{old['id']} released (re-assigned)", eid)
+        for other in units:
+            if other is not u and other["offer"] and other["offer"]["incident"] == eid:
+                withdraw(other, "dispatcher assigned another unit")
+        u.update(status="en route", incident=eid, offer=None, returning=False, _dwell_until=None)
+        inc.update(unit=u["id"], status="dispatched", waiting=False, offer_unit=None)
+        if has_loc(inc):
+            r = route_unit(u, inc["lat"], inc["lon"], "to_scene")
+            src = "road route" if r["source"] == "osrm" else "straight line"
+            drive = f" Simulated drive at {fleet.SIM_SPEEDUP:g}x speed." if u["source"] == "sim" else " Live GPS."
+            emit("assign", f"{u['id']} ({_short(u['base'])}) dispatched, {how}: {r['distance_km']:g} km, "
+                 f"ETA about {u['eta_min']:g} min ({src}).{drive}", eid)
+        else:
+            emit("assign", f"{u['id']} dispatched, {how} (crash location unknown)", eid)
+        push_fleet()
+
+    def set_status(inc, status, note, by, now):
+        eid = inc["event_id"]
+        old = inc["status"]
+        if old == status:
+            return
+        inc["status"] = status
+        u = unit_by_id(inc["unit"]) if inc["unit"] else None
+        emit("status", f"Status {old} -> {status}" + (f" ({u['id']})" if u else "") + f" by {by}"
+             + (f": {note}" if note else ""), eid)
+        if u and status in UNIT_STATE:
+            u["status"] = UNIT_STATE[status]
+        h = hospital_of(inc)
+        if u and u["source"] == "sim":  # keep the simulated drive in step with the status
+            if status == "on_scene":
+                fleet.clear_path(u)
+                u["_dwell_until"] = now + fleet.SCENE_DWELL_S / fleet.SIM_SPEEDUP
+            elif status == "transporting":
+                u["_dwell_until"] = None
+                if h:
+                    route_unit(u, h["lat"], h["lon"], "to_hospital")
+            elif status == "at_hospital":
+                fleet.clear_path(u)
+                u["_dwell_until"] = now + fleet.HANDOVER_DWELL_S / fleet.SIM_SPEEDUP
+        elif u:
+            if status == "transporting" and h:
+                route_unit(u, h["lat"], h["lon"], "to_hospital")
+            elif status in ("on_scene", "at_hospital"):
+                fleet.clear_path(u)
+        if status == "closed":
+            for o in units:
+                if o["offer"] and o["offer"]["incident"] == eid:
+                    withdraw(o, "incident closed")
+            if u:
+                send_home(u, now)
+                emit("unit", f"{u['id']} free again" + (", driving back to base (simulated)" if u["returning"] else ""), eid)
+        push_fleet()
+
+    def on_arrive(u, now):
+        leg = u["leg"]
+        fleet.clear_path(u)
+        inc = incidents.get(u["incident"]) if u["incident"] else None
+        if leg == "to_scene" and inc and inc["status"] == "dispatched":
+            set_status(inc, "on_scene", "", "arrival (simulated drive)", now)
+        elif leg == "to_hospital" and inc and inc["status"] == "transporting":
+            set_status(inc, "at_hospital", "", "arrival (simulated drive)", now)
+        elif leg == "to_base":
+            u["returning"] = False
+            emit("unit", f"{u['id']} back at {_short(u['base'])} base")
+
+    def after_dwell(u, now):
+        inc = incidents.get(u["incident"]) if u["incident"] else None
+        if not inc:
+            return
+        if inc["status"] == "on_scene":
+            h = hospital_of(inc)
+            if h:
+                set_status(inc, "transporting", f"to {h['name']}", "simulated crew", now)
+            else:
+                set_status(inc, "closed", "treated on scene, no transport", "simulated crew", now)
+        elif inc["status"] == "at_hospital":
+            set_status(inc, "closed", "patient handed over", "simulated crew", now)
+
+    def tick(now: float, dt_s: float) -> None:
+        moved = False
+        for u in units:
+            if u["offer"]:
+                if u["source"] == "sim" and now >= u["offer"]["created"] + fleet.SIM_ACCEPT_S:
+                    accept(u, now, "simulated crew")
+                elif now >= u["offer"]["expires"]:
+                    decline(u, now, f"did not answer within {fleet.OFFER_TIMEOUT_S} s")
+                moved = True
+            if u["source"] == "sim" and u["path"]:
+                moved = True
+                if fleet.advance(u, dt_s):
+                    on_arrive(u, now)
+            if u["_dwell_until"] and now >= u["_dwell_until"]:
+                u["_dwell_until"] = None
+                after_dwell(u, now)
+                moved = True
+        if settings["auto_dispatch"]:
+            for inc in incidents.values():
+                if inc.get("waiting") and not inc["unit"] and inc["status"] != "closed" and nearest_free(inc):
+                    offer(inc, now)
+        if moved:
+            push_fleet()
+
+    # ------------------------------------------------------------------ alert intake
     def upsert(data: dict, channel: str) -> dict:
         eid = data["event_id"]
         inc = incidents.get(eid)
         is_new = inc is None
         if is_new:
             inc = {"channels": [], "received": [], "callbacks": [], "status": "new", "timeline": [],
-                   "unit": None, "first_seen": _now()}
+                   "unit": None, "offer_unit": None, "declined": [], "waiting": False, "first_seen": _now()}
             incidents[eid] = inc
         full = channel == "http"
         had_full = "http" in inc["channels"]
@@ -122,10 +332,9 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         elif repeat:
             emit("duplicate", f"Repeat copy via {label} ignored (same event_id, retry from the unit)", eid)
             return inc
-        elif full:
-            emit("merge", f"Same event also arrived via {label}: merged, full JSON values replace the SMS ones", eid)
         else:
-            emit("merge", f"Same event also arrived via {label}: merged, kept the full JSON values", eid)
+            emit("merge", f"Same event also arrived via {label}: merged, "
+                 + ("full JSON values replace the SMS ones" if full else "kept the full JSON values"), eid)
 
         if not had_full or full:
             inc["recommendation"] = recommend(inc, hospitals)
@@ -135,32 +344,61 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
             emit("suggest", f"Suggested destination: {dest}; resources: {', '.join(rec['resources']) or 'standard'}"
                  + (f"; notes: {'; '.join(rec['notes'])}" if rec["notes"] else ""), eid)
             inc["route"] = None
-            if inc.get("lat") is not None and inc.get("lon") is not None:
+            if has_loc(inc):
                 base = routing.nearest_base(inc["lat"], inc["lon"])
                 pts = [(base["lat"], base["lon"]), (inc["lat"], inc["lon"])]
                 if h:
                     pts.append((h["lat"], h["lon"]))
                 inc["route"] = router(pts)
                 inc["route"]["base"] = base
-                r = inc["route"]
-                eta = f", about {r['duration_min']:g} min" if r.get("duration_min") else ""
-                src = "OSRM road route" if r["source"] == "osrm" else "straight line (routing unavailable)"
-                emit("route", f"Route estimate from {base['name']}: {r['distance_km']:g} km{eta}, {src}", eid)
-            if inc["unit"] is None:
-                inc["suggested_unit"] = suggest_unit(inc)
+        if is_new:
+            if not settings["auto_dispatch"]:
+                emit("offer", "Auto-dispatch is off: dispatcher assigns a unit by hand", eid)
+            elif inc.get("severity") == "GREEN":
+                emit("offer", "GREEN: no automatic dispatch. Call back to verify first", eid)
+            elif not has_loc(inc):
+                emit("offer", "Location unknown: no automatic dispatch. Call back to get the location", eid)
+            else:
+                offer(inc, clock())
         return inc
 
-    def need(eid):
-        if eid not in incidents:
-            raise HTTPException(404, "unknown incident")
-        return incidents[eid]
+    def view(inc):
+        out = dict(inc)
+        if not inc["unit"] and inc["status"] != "closed":
+            u = nearest_free(inc)
+            out["suggested_unit"] = u["id"] if u else None
+        return out
+
+    # ------------------------------------------------------------------ app
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        task = None
+        if background:
+            async def loop():
+                last = clock()
+                while True:
+                    await asyncio.sleep(1.0)
+                    now = clock()
+                    try:
+                        tick(now, now - last)
+                    except Exception as e:  # noqa: BLE001 - never let the fleet loop die
+                        print(f"fleet tick error: {e!r}", flush=True)
+                    last = now
+            task = asyncio.create_task(loop())
+        yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="Crash unit dashboard (demo)", lifespan=lifespan)
+    app.state.tick = tick
+    app.state.units = units
 
     @app.post("/api/incidents")
     async def post_incident(payload: dict):
         for k in ("event_id", "severity", "vehicle_type"):
             if k not in payload:
                 raise HTTPException(400, f"missing {k}")
-        return upsert(payload, "http")
+        return view(upsert(payload, "http"))
 
     @app.post("/api/sms")
     async def post_sms(request: Request):
@@ -174,20 +412,15 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         data["ts_utc"] = dt.datetime.fromtimestamp(data["epoch"], dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         data["trigger"] = "manual" if "manual_sos" in data["flags"] else "auto"
         data["rollover"] = "rollover" in data["flags"]
-        return upsert(data, "sms")
-
-    def fresh_suggestion(inc):  # the nearest free unit changes as units are dispatched and released
-        if inc["unit"] is None and inc["status"] != "closed":
-            inc["suggested_unit"] = suggest_unit(inc)
-        return inc
+        return view(upsert(data, "sms"))
 
     @app.get("/api/incidents")
     async def list_incidents():
-        return sorted((fresh_suggestion(i) for i in incidents.values()), key=lambda i: i.get("epoch", 0), reverse=True)
+        return sorted((view(i) for i in incidents.values()), key=lambda i: i.get("epoch", 0), reverse=True)
 
     @app.get("/api/incidents/{eid}")
     async def get_incident(eid: str):
-        return fresh_suggestion(need(eid))
+        return view(need(eid))
 
     @app.post("/api/incidents/{eid}/callback")
     async def callback(eid: str):
@@ -202,46 +435,29 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     @app.post("/api/incidents/{eid}/assign")
     async def assign(eid: str, body: dict = Body(...)):
         inc = need(eid)
-        unit = unit_by_id(body.get("unit_id"))
-        if unit is None:
+        u = unit_by_id(body.get("unit_id"))
+        if u is None:
             raise HTTPException(400, "unknown unit")
         if inc["status"] == "closed":
             raise HTTPException(409, "incident is closed")
-        if unit["status"] != "available" and unit["incident"] != eid:
-            raise HTTPException(409, f"{unit['id']} is busy on {unit['incident']}")
-        if inc["unit"] and inc["unit"] != unit["id"]:  # re-assignment frees the previous unit
-            old = unit_by_id(inc["unit"])
-            old.update(status="available", incident=None)
-            emit("assign", f"{old['id']} released (re-assigned)", eid)
-        unit.update(status="en route", incident=eid)
-        inc["unit"] = unit["id"]
-        inc["status"] = "dispatched"
-        inc.pop("suggested_unit", None)
-        dist = "" if inc.get("lat") is None else \
-            f", {haversine_km(unit['lat'], unit['lon'], inc['lat'], inc['lon']):.1f} km straight-line to the crash"
-        emit("assign", f"{unit['id']} ({unit['base']}) dispatched{dist}", eid)
-        return inc
+        mine = u["incident"] == eid or (u["offer"] and u["offer"]["incident"] == eid)
+        if not mine and (u["status"] != "available" or u["offer"]):
+            raise HTTPException(409, f"{u['id']} is busy ({u['status']})")
+        if u["offer"]:
+            withdraw(u)
+        dispatch(inc, u, "assigned by dispatcher", clock())
+        return view(inc)
 
     @app.post("/api/incidents/{eid}/status")
-    async def set_status(eid: str, body: dict = Body(...)):
+    async def post_status(eid: str, body: dict = Body(...)):
         inc = need(eid)
         status = body.get("status")
         if status not in STATUSES or status == "new":
             raise HTTPException(400, f"status must be one of {STATUSES[1:]}")
         if status in ("on_scene", "transporting", "at_hospital") and not inc["unit"]:
             raise HTTPException(409, "assign a unit first")
-        old = inc["status"]
-        inc["status"] = status
-        unit = unit_by_id(inc["unit"]) if inc["unit"] else None
-        if unit and status in UNIT_STATE:
-            unit["status"] = UNIT_STATE[status]
-        note = (body.get("note") or "").strip()
-        emit("status", f"Status {old} -> {status}" + (f" ({unit['id']})" if unit else "")
-             + (f": {note}" if note else ""), eid)
-        if status == "closed" and unit:
-            unit.update(status="available", incident=None)
-            emit("assign", f"{unit['id']} back to available", eid)
-        return inc
+        set_status(inc, status, (body.get("note") or "").strip(), "dispatcher", clock())
+        return view(inc)
 
     @app.post("/api/incidents/{eid}/note")
     async def add_note(eid: str, body: dict = Body(...)):
@@ -251,9 +467,83 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
             raise HTTPException(400, "empty note")
         return emit("note", text[:500], eid)
 
+    # ---- crew endpoints (the /crew/<id> phone page calls these)
     @app.get("/api/units")
     async def list_units():
-        return units
+        return fleet_view()
+
+    @app.post("/api/units/{uid}/accept")
+    async def unit_accept(uid: str):
+        u = need_unit(uid)
+        if not u["offer"]:
+            raise HTTPException(409, "no pending job for this unit")
+        accept(u, clock(), "crew")
+        return fleet.public(u, clock())
+
+    @app.post("/api/units/{uid}/decline")
+    async def unit_decline(uid: str):
+        u = need_unit(uid)
+        if not u["offer"]:
+            raise HTTPException(409, "no pending job for this unit")
+        decline(u, clock(), "declined by crew")
+        return fleet.public(u, clock())
+
+    @app.post("/api/units/{uid}/position")
+    async def unit_position(uid: str, body: dict = Body(...)):
+        u = need_unit(uid)
+        try:
+            lat, lon = float(body["lat"]), float(body["lon"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, "lat and lon required") from e
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise HTTPException(400, "lat/lon out of range")
+        now = clock()
+        first = u["source"] != "gps"
+        u.update(source="gps", lat=lat, lon=lon, last_fix=_now(), _fix_mono=now, _dwell_until=None)
+        if first:
+            emit("unit", f"{u['id']} is now sharing live GPS from the crew phone (simulated drive stopped)")
+        inc = incidents.get(u["incident"]) if u["incident"] else None
+        if inc and has_loc(inc) and inc["status"] == "dispatched" and dist_km(u, inc) <= fleet.GEOFENCE_KM:
+            set_status(inc, "on_scene", "", f"{u['id']} GPS (within {fleet.GEOFENCE_KM * 1000:.0f} m of the crash)", now)
+        h = hospital_of(inc) if inc else None
+        if inc and h and inc["status"] == "transporting" and \
+                haversine_km(lat, lon, h["lat"], h["lon"]) <= fleet.GEOFENCE_KM:
+            set_status(inc, "at_hospital", "", f"{u['id']} GPS (at {h['name']})", now)
+        if u["path"]:
+            u["eta_min"] = round(haversine_km(lat, lon, *u["path"][-1]) / fleet.DEFAULT_SPEED_KMH * 60, 1)
+        push_fleet()
+        return fleet.public(u, now, with_path=False)
+
+    @app.post("/api/units/{uid}/status")
+    async def unit_status(uid: str, body: dict = Body(...)):
+        u = need_unit(uid)
+        status = body.get("status")
+        inc = incidents.get(u["incident"]) if u["incident"] else None
+        if not inc:
+            raise HTTPException(409, "unit has no active job")
+        if status not in ("on_scene", "transporting", "at_hospital", "closed"):
+            raise HTTPException(400, "status must be on_scene, transporting, at_hospital or closed")
+        set_status(inc, status, (body.get("note") or "").strip(), f"{u['id']} crew", clock())
+        return fleet.public(u, clock())
+
+    @app.post("/api/units/{uid}/simulate")
+    async def unit_simulate(uid: str):
+        u = need_unit(uid)
+        u.update(source="sim", last_fix=None, _fix_mono=None)
+        emit("unit", f"{u['id']} stopped sharing GPS: back to simulated movement")
+        push_fleet()
+        return fleet.public(u, clock())
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return {**settings, "sim_speedup": fleet.SIM_SPEEDUP, "offer_timeout_s": fleet.OFFER_TIMEOUT_S}
+
+    @app.post("/api/settings")
+    async def post_settings(body: dict = Body(...)):
+        if "auto_dispatch" in body:
+            settings["auto_dispatch"] = bool(body["auto_dispatch"])
+            emit("offer", f"Auto-dispatch to the nearest unit turned {'ON' if settings['auto_dispatch'] else 'OFF'}")
+        return settings
 
     @app.get("/api/log")
     async def get_log(since: int = 0):
@@ -267,10 +557,14 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         async def gen():
             try:
                 yield "retry: 2000\n\n"
+                yield f"event: fleet\ndata: {json.dumps(fleet_view(with_path=False))}\n\n"
                 while not await request.is_disconnected():
                     try:
-                        entry = await asyncio.wait_for(q.get(), 10)
-                        yield f"data: {json.dumps(entry)}\n\n"
+                        event, payload = await asyncio.wait_for(q.get(), 10)
+                        if event == "log":
+                            yield f"data: {json.dumps(payload)}\n\n"
+                        else:
+                            yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
                     except asyncio.TimeoutError:
                         yield ": keep-alive\n\n"
             finally:
@@ -284,8 +578,9 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         """Demo reset."""
         incidents.clear()
         log.clear()
-        units[:] = _demo_fleet()
+        units[:] = fleet.new_fleet()
         emit("reset", "Demo reset: incidents, log and fleet cleared")
+        push_fleet()
         return {"cleared": True}
 
     @app.get("/api/hospitals")
@@ -306,6 +601,15 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     @app.get("/admin")
     async def admin():
         return FileResponse(STATIC / "admin.html")
+
+    @app.get("/crew")
+    async def crew_index():
+        return FileResponse(STATIC / "crew.html")
+
+    @app.get("/crew/{uid}")
+    async def crew(uid: str):
+        need_unit(uid)
+        return FileResponse(STATIC / "crew.html")
 
     @app.get("/ambulance")
     async def ambulance():

@@ -12,7 +12,7 @@ import os
 import time
 import urllib.request
 
-COLOURS = {"alert": "91", "merge": "95", "duplicate": "90", "suggest": "96", "route": "94", "assign": "93",
+COLOURS = {"offer": "33", "unit": "36", "alert": "91", "merge": "95", "duplicate": "90", "suggest": "96", "route": "94", "assign": "93",
            "status": "92", "callback": "93", "note": "97", "reset": "90"}
 
 
@@ -37,10 +37,15 @@ def main() -> None:
     while True:
         try:
             with urllib.request.urlopen(f"{base}/api/stream", timeout=30) as r:
+                event = "message"
                 for raw in r:
-                    line = raw.decode("utf-8").rstrip("\n")
-                    if line.startswith("data: "):
+                    line = raw.decode("utf-8").rstrip("\r\n")
+                    if line.startswith("event: "):
+                        event = line[7:]
+                    elif line.startswith("data: ") and event == "message":
                         show(json.loads(line[6:]))
+                    elif not line:
+                        event = "message"  # blank line ends an SSE message; fleet position pushes are skipped
         except KeyboardInterrupt:
             return
         except OSError as err:

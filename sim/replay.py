@@ -48,9 +48,17 @@ def _post(url, body, content_type):
         return r.status
 
 
-def run_scenario(name, post=None, channel="http", device="CU-0001", realtime=False, epoch=None):
+def run_scenario(name, post=None, channel="http", device="CU-0001", realtime=False, epoch=None, at=None):
     profile, make, rel_buttons, desc = SCENARIOS[name]
     trace = make()
+    if at is not None:  # move the whole simulated trace to another place (GPS track shifted, motion unchanged)
+        first = next((x for x in trace.samples if x.lat is not None), None)
+        if first is not None:
+            dlat, dlon = at[0] - first.lat, at[1] - first.lon
+            for x in trace.samples:
+                if x.lat is not None:
+                    x.lat += dlat
+                    x.lon += dlon
     print(f"[SIMULATED] {name}: {desc} (profile {profile}, {len(trace.samples) / 200:.0f} s of 200 Hz data)")
     first = run_trace(Detector(profile), trace)
     pre = next((e for e in first if e.kind == "PRE_ALERT"), None)
@@ -103,6 +111,7 @@ def main(argv=None):
     ap.add_argument("--suite", choices=["all", "synthetic", "dataset"])
     ap.add_argument("--out", default=str(ROOT / "docs" / "RESULTS.md"))
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--at", help="move the crash to LAT,LON (e.g. 12.93,79.15)")
     ap.add_argument("--epoch", type=int, help="fixed alert time (Unix s); same epoch = same event_id, to show a retry merge")
     a = ap.parse_args(argv)
     if a.list or not (a.scenario or a.suite):
@@ -110,7 +119,8 @@ def main(argv=None):
             print(f"{k:15s} {v[3]}")
         return
     if a.scenario:
-        run_scenario(a.scenario, a.post, a.channel, a.device, a.realtime, a.epoch)
+        run_scenario(a.scenario, a.post, a.channel, a.device, a.realtime, a.epoch,
+                     tuple(float(v) for v in a.at.split(",")) if a.at else None)
     if a.suite:
         from validate import run_suite  # noqa: PLC0415
         run_suite(a.suite, a.out)

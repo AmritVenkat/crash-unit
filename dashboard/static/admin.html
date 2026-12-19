@@ -20,12 +20,18 @@
         <div class="green"><dt>Green</dt><dd id="c-green">0</dd></div>
         <div><dt>Units free</dt><dd id="c-units">0</dd></div>
       </dl>
+      <label class="auto"><input type="checkbox" id="auto" checked> Auto-notify nearest ambulance</label>
       <p class="conn" id="conn" role="status">Connecting…</p>
     </header>
 
     <section class="fleet" aria-labelledby="fleet-h">
-      <h2 id="fleet-h">Demo fleet</h2>
+      <h2 id="fleet-h">Fleet</h2>
       <ul id="fleet"></ul>
+    </section>
+
+    <section class="mapbox" aria-label="Live map of ambulances and incidents">
+      <div id="fleetmap"></div>
+      <p class="legend" id="legend"></p>
     </section>
 
     <section class="incidents" aria-labelledby="inc-h">
@@ -78,7 +84,6 @@
           <button type="submit">Add note</button>
         </form>
 
-        <div id="d-map" role="region" aria-label="Map of crash, base and hospital"></div>
         <p class="fine">Route and hospital: estimate from static data, dispatcher decides. Fleet and bases are demo data, not real 108 units.</p>
 
         <h3>Recommendation</h3>

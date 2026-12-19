@@ -48,7 +48,7 @@ IIT Madras Road Safety Innovation Challenge & Hackathon 2027, **Theme 3: Emergen
 
 ## How it works
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). There is one detection logic with two implementations:
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Nearest-ambulance dispatch: [docs/DISPATCH.md](docs/DISPATCH.md). There is one detection logic with two implementations:
 - a Python reference (`sim/crashsense`);
 - ESP32 C++ (`firmware/src`).
 
