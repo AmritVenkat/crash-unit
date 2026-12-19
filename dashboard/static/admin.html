@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crash alerts – control room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+  <div class="room">
+    <header class="bar">
+      <h1>Control room</h1>
+      <dl class="counts" aria-label="Open incidents">
+        <div><dt>Open</dt><dd id="c-open">0</dd></div>
+        <div class="red"><dt>Red</dt><dd id="c-red">0</dd></div>
+        <div class="yellow"><dt>Yellow</dt><dd id="c-yellow">0</dd></div>
+        <div class="green"><dt>Green</dt><dd id="c-green">0</dd></div>
+        <div><dt>Units free</dt><dd id="c-units">0</dd></div>
+      </dl>
+      <p class="conn" id="conn" role="status">Connecting…</p>
+    </header>
+
+    <section class="fleet" aria-labelledby="fleet-h">
+      <h2 id="fleet-h">Demo fleet</h2>
+      <ul id="fleet"></ul>
+    </section>
+
+    <section class="incidents" aria-labelledby="inc-h">
+      <h2 id="inc-h">Incidents</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr>
+            <th scope="col">Received</th><th scope="col">ID</th><th scope="col">Severity</th>
+            <th scope="col">Vehicle</th><th scope="col">Status</th><th scope="col">Unit</th>
+            <th scope="col">dV km/h</th><th scope="col">Peak g</th><th scope="col">Via</th><th scope="col">Flags</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p class="empty" id="empty">No incidents yet. Send a simulated crash from a terminal:<br>
+          <code>python sim/demo_live.py</code></p>
+      </div>
+    </section>
+
+    <section class="log" aria-labelledby="log-h">
+      <h2 id="log-h">Live log <span class="hint">everything the server did, newest first</span></h2>
+      <ol id="log" class="scroll" aria-live="polite"></ol>
+    </section>
+
+    <aside class="detail" aria-labelledby="d-title">
+      <p class="none" id="d-none">Select an incident to see every field, assign a unit and follow its timeline.</p>
+      <div id="d-body" hidden>
+        <div class="head">
+          <span class="sev" id="d-sev"></span>
+          <div>
+            <h2 id="d-title"></h2>
+            <p class="sub" id="d-sub"></p>
+          </div>
+        </div>
+
+        <div class="workflow" aria-label="Status">
+          <ol id="d-steps"></ol>
+        </div>
+
+        <div class="act">
+          <label for="d-unit">Unit</label>
+          <select id="d-unit"></select>
+          <button type="button" class="primary" id="d-assign">Dispatch</button>
+          <button type="button" id="d-next"></button>
+          <button type="button" id="d-call">Call back</button>
+          <button type="button" class="quiet" id="d-close">Close incident</button>
+        </div>
+        <form class="note" id="d-noteform">
+          <label for="d-note" class="vh">Add a note to the log</label>
+          <input id="d-note" placeholder="Add a note to the log (e.g. caller confirms two injured)" maxlength="500">
+          <button type="submit">Add note</button>
+        </form>
+
+        <div id="d-map" role="region" aria-label="Map of crash, base and hospital"></div>
+        <p class="fine">Route and hospital: estimate from static data, dispatcher decides. Fleet and bases are demo data, not real 108 units.</p>
+
+        <h3>Recommendation</h3>
+        <dl class="kv" id="d-rec"></dl>
+        <h3>Data from the unit</h3>
+        <dl class="kv" id="d-fields"></dl>
+        <h3>Timeline</h3>
+        <ol class="timeline" id="d-timeline"></ol>
+        <details>
+          <summary>Raw incident JSON</summary>
+          <pre id="d-raw"></pre>
+        </details>
+      </div>
+    </aside>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+</html>

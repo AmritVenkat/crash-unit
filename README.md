@@ -60,7 +60,9 @@ Shared test vectors prove the two give the same events and the **byte-identical 
 python -m venv .venv && .venv/Scripts/activate      # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 pytest -q                                           # 90 tests
-uvicorn dashboard.app:app --port 8000               # open http://localhost:8000 and http://localhost:8000/ambulance
+uvicorn dashboard.app:app --port 8000               # admin: http://localhost:8000/admin (also / and /ambulance)
+python sim/watch.py                                 # live log in a second terminal
+python sim/demo_live.py                             # scripted SIMULATED crashes + dispatcher actions
 python sim/replay.py --list                         # simulated scenarios
 python sim/replay.py --scenario car_red --post http://localhost:8000
 python sim/replay.py --scenario tw_fall --post http://localhost:8000 --channel sms --realtime

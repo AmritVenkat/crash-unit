@@ -48,7 +48,7 @@ def _post(url, body, content_type):
         return r.status
 
 
-def run_scenario(name, post=None, channel="http", device="CU-0001", realtime=False):
+def run_scenario(name, post=None, channel="http", device="CU-0001", realtime=False, epoch=None):
     profile, make, rel_buttons, desc = SCENARIOS[name]
     trace = make()
     print(f"[SIMULATED] {name}: {desc} (profile {profile}, {len(trace.samples) / 200:.0f} s of 200 Hz data)")
@@ -74,7 +74,7 @@ def run_scenario(name, post=None, channel="http", device="CU-0001", realtime=Fal
         elif e.kind == "CANCELLED":
             print(f"  t={e.t:6.2f} s  CANCELLED by occupant: nothing sent")
         elif e.kind == "ALERT":
-            p = build_payload(e, device, int(time.time()))
+            p = build_payload(e, device, int(epoch if epoch is not None else time.time()))
             sms = encode_sms(p)
             print(f"  t={e.t:6.2f} s  ALERT {e.severity}  dV={e.data['delta_v_kmh']:.1f} km/h  "
                   f"peak={e.data['peak_g']:.1f} g  dir={e.data['direction']}  impacts={e.data['impacts']}  "
@@ -103,13 +103,14 @@ def main(argv=None):
     ap.add_argument("--suite", choices=["all", "synthetic", "dataset"])
     ap.add_argument("--out", default=str(ROOT / "docs" / "RESULTS.md"))
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--epoch", type=int, help="fixed alert time (Unix s); same epoch = same event_id, to show a retry merge")
     a = ap.parse_args(argv)
     if a.list or not (a.scenario or a.suite):
         for k, v in SCENARIOS.items():
             print(f"{k:15s} {v[3]}")
         return
     if a.scenario:
-        run_scenario(a.scenario, a.post, a.channel, a.device, a.realtime)
+        run_scenario(a.scenario, a.post, a.channel, a.device, a.realtime, a.epoch)
     if a.suite:
         from validate import run_suite  # noqa: PLC0415
         run_suite(a.suite, a.out)

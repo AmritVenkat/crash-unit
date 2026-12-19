@@ -166,3 +166,75 @@ def test_dispatcher_view_has_callback_and_labels(client):
     html = client.get("/").text.lower()
     assert "call-back to verify" in html
     assert "static data" in html and "estimate, dispatcher decides" in html
+
+
+# ---- admin workflow: assignment, status, log ----
+def _post_red(client):
+    p = {"event_id": "a1b2c3d4", "severity": "RED", "vehicle_type": "car", "lat": CRASH[0], "lon": CRASH[1],
+         "epoch": 1797000000, "flags": [], "delta_v_kmh": 40.0, "peak_g": 25.0}
+    return client.post("/api/incidents", json=p).json()
+
+
+def test_admin_page_served(client):
+    r = client.get("/admin")
+    assert r.status_code == 200 and "Control room" in r.text
+
+
+def test_new_alert_is_logged_with_suggestion_route_and_unit(client):
+    inc = _post_red(client)
+    kinds = [e["kind"] for e in client.get("/api/log").json()]
+    assert kinds[:3] == ["alert", "suggest", "route"]
+    assert inc["suggested_unit"] == "AMB-01"  # demo base Sriperumbudur is nearest to CRASH
+    assert [e["kind"] for e in inc["timeline"]] == ["alert", "suggest", "route"]
+
+
+def test_assign_status_close_frees_unit(client):
+    _post_red(client)
+    inc = client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"}).json()
+    assert inc["status"] == "dispatched" and inc["unit"] == "AMB-01"
+    units = {u["id"]: u for u in client.get("/api/units").json()}
+    assert units["AMB-01"]["status"] == "en route"
+    client.post("/api/incidents/a1b2c3d4/status", json={"status": "on_scene"})
+    assert {u["id"]: u for u in client.get("/api/units").json()}["AMB-01"]["status"] == "on scene"
+    client.post("/api/incidents/a1b2c3d4/status", json={"status": "closed", "note": "patient handed over"})
+    units = {u["id"]: u for u in client.get("/api/units").json()}
+    assert units["AMB-01"]["status"] == "available" and units["AMB-01"]["incident"] is None
+    texts = [e["text"] for e in client.get("/api/log").json()]
+    assert any("patient handed over" in t for t in texts)
+
+
+def test_busy_unit_and_bad_status_rejected(client):
+    _post_red(client)
+    client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"})
+    other = {"event_id": "ffff0000", "severity": "YELLOW", "vehicle_type": "truck", "lat": CRASH[0],
+             "lon": CRASH[1], "epoch": 1797000100, "flags": []}
+    client.post("/api/incidents", json=other)
+    assert client.post("/api/incidents/ffff0000/assign", json={"unit_id": "AMB-01"}).status_code == 409
+    assert client.post("/api/incidents/ffff0000/status", json={"status": "on_scene"}).status_code == 409
+    assert client.post("/api/incidents/ffff0000/status", json={"status": "flying"}).status_code == 400
+    assert client.post("/api/incidents/nope/assign", json={"unit_id": "AMB-02"}).status_code == 404
+
+
+def test_repeat_and_merge_are_logged(client):
+    _post_red(client)
+    _post_red(client)
+    kinds = [e["kind"] for e in client.get("/api/log").json()]
+    assert "duplicate" in kinds
+
+
+def test_reset_clears_log_and_fleet(client):
+    _post_red(client)
+    client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"})
+    client.delete("/api/incidents")
+    assert [e["kind"] for e in client.get("/api/log").json()] == ["reset"]
+    assert all(u["status"] == "available" for u in client.get("/api/units").json())
+
+
+def test_suggestion_updates_when_unit_taken(client):
+    _post_red(client)
+    other = {"event_id": "ffff0000", "severity": "YELLOW", "vehicle_type": "truck", "lat": CRASH[0],
+             "lon": CRASH[1], "epoch": 1797000100, "flags": []}
+    client.post("/api/incidents", json=other)
+    assert client.get("/api/incidents/ffff0000").json()["suggested_unit"] == "AMB-01"
+    client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"})
+    assert client.get("/api/incidents/ffff0000").json()["suggested_unit"] != "AMB-01"
