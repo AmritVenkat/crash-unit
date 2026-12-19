@@ -11,6 +11,12 @@
 #include "hw_drivers.h"
 #include "hw_pins.h"
 
+#if defined(CS_STARTER) && !defined(CS_WOKWI)
+#include <HTTPClient.h>
+#include <WiFi.h>
+#include <time.h>
+#endif
+
 #if __has_include("device_config.h")
 #include "device_config.h"
 #else
@@ -32,7 +38,12 @@ static uint32_t sos_down_ms = 0;
 static bool cancel_prev = true;
 
 // ASSUMPTION: 12 V present when the divided EXT_SENSE voltage is above ~1.5 V (~8.3 V on the rail).
-static bool extPowerPresent() { return analogReadMilliVolts(PIN_EXT_SENSE) > 1500; }  // Wokwi: slide switch
+#ifdef CS_STARTER
+// Starter kit: USB power, no 12 V sense divider, so a power cut is never reported.
+static bool extPowerPresent() { return true; }
+#else
+static bool extPowerPresent() { return analogReadMilliVolts(PIN_EXT_SENSE) > 1500; }
+#endif
 
 static double nowS() { return esp_timer_get_time() / 1e6; }
 
@@ -49,7 +60,7 @@ static long epochFromGps() {
   return days * 86400L + gps.time.hour() * 3600L + gps.time.minute() * 60L + gps.time.second();
 }
 
-#ifdef CS_WOKWI
+#if defined(CS_WOKWI)
 // ---- Wokwi simulation: MOCKED parts (Wokwi has no ADXL375, NEO-6M or 4G modem) ----
 // Serial commands: 'c' inject a 20 g frontal crash pulse, 'g' toggle mock GPS speed (40 km/h).
 // The modem is mocked: HTTP always "fails" so the SMS fallback path is visible; SMS "succeeds".
@@ -64,6 +75,32 @@ static bool sendHttp(const AlertMsg& m) {
 static bool sendSms(const char* text) {
   Serial.printf("[MOCK modem] SMS to %s: %s\n", CS_SMS_NUMBER, text);
   return true;
+}
+#elif defined(CS_STARTER)
+// ---- Starter kit: no 4G modem. Alerts go over the ESP32's own Wi-Fi to the dashboard on your laptop.
+// The "SMS" channel is SIMULATED: the same <=160-char text is POSTed to the dashboard's /api/sms,
+// which is what a real SMS gateway would forward. Both use the same event_id, so the dashboard merges them.
+static bool postTo(const char* url, const String& body) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[wifi] not connected, will retry");
+    return false;
+  }
+  HTTPClient http;
+  http.setTimeout(3000);
+  if (!http.begin(url)) return false;
+  http.addHeader("Content-Type", "application/json");
+  const int code = http.POST(body);
+  http.end();
+  Serial.printf("[wifi] POST %s -> %d\n", url, code);
+  return code >= 200 && code < 300;
+}
+static bool sendHttp(const AlertMsg& m) {
+  static char json[768];
+  if (buildJson(m, json, sizeof json) < 0) return false;
+  return postTo(CS_ALERT_URL, json);
+}
+static bool sendSms(const char* text) {  // CS1 text has no quotes or backslashes, so it is JSON-safe as is
+  return postTo(CS_SMS_SIM_URL, String("{\"text\":\"") + text + "\"}");
 }
 #else
 static bool sendHttp(const AlertMsg& m) {
@@ -92,6 +129,9 @@ static void handle(const Event& e) {
       digitalWrite(PIN_BUZZER, LOW);
       digitalWrite(PIN_LED, HIGH);  // solid = alert sent / queued
       long epoch = epochFromGps();
+#if defined(CS_STARTER) && !defined(CS_WOKWI)
+      if (!epoch && time(nullptr) > 1700000000) epoch = (long)time(nullptr);  // NTP over Wi-Fi
+#endif
       AlertMsg m = makeAlertMsg(e, CS_PROFILE, CS_DEVICE_ID, epoch ? epoch : (long)e.t);
       outbox.enqueue(m, e.t);
       char sms[170];
@@ -111,10 +151,23 @@ void setup() {
   analogSetAttenuation(ADC_11db);
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_HZ);
   mpu_ok = hw::mpuBegin();
-#ifdef CS_WOKWI
+#if defined(CS_WOKWI)
   hg_ok = false;  // MOCKED: no ADXL375 in Wokwi; the MPU6050 channel stands in
   bool modem_ok = false;
   Serial.println("WOKWI MOCK MODE: 'g' toggles GPS speed 40 km/h, 'c' injects a crash pulse");
+#elif defined(CS_STARTER)
+  hg_ok = false;  // starter kit: no ADXL375; the MPU6050 (clips at 16 g) stands in
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(CS_WIFI_SSID, CS_WIFI_PASS);  // the ESP32 core reconnects on its own if Wi-Fi drops
+  Serial.printf("Wi-Fi: connecting to %s", CS_WIFI_SSID);
+  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) {
+    delay(250);
+    Serial.print('.');
+  }
+  bool modem_ok = WiFi.status() == WL_CONNECTED;  // "modem" = Wi-Fi link in the starter build
+  if (modem_ok) Serial.printf(" ok, IP %s\n", WiFi.localIP().toString().c_str());
+  else Serial.println(" failed; alerts will retry");
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
 #else
   hg_ok = hw::adxlBegin();
   Serial2.begin(GPS_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);

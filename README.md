@@ -101,7 +101,7 @@ The full list with approximate INR prices and alternates is in [hardware/BOM.md]
 
 - **Cost:** about **₹6,400 per unit** (single-unit retail estimate), or about ₹4,100 without the ADXL375.
 - **Hardware docs:** [wiring and power budget](hardware/WIRING.md), [schematic](hardware/schematic.svg),
-  [safety](hardware/SAFETY.md), [Wokwi simulation](hardware/wokwi/README.md).
+  [safety](hardware/SAFETY.md), [Wokwi simulation](hardware/wokwi/README.md), [starter build with parts you can buy today](hardware/STARTER_BUILD.md).
 
 ## Results (summary)
 

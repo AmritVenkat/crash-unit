@@ -3,35 +3,30 @@
   "author": "crash-unit team",
   "editor": "wokwi",
   "parts": [
-    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-esp32-devkit-v1", "id": "esp", "top": 0, "left": 0, "attrs": {} },
     { "type": "wokwi-mpu6050", "id": "imu", "top": -120, "left": 160, "attrs": {} },
     { "type": "wokwi-buzzer", "id": "bz", "top": -110, "left": -150, "attrs": { "volume": "0.2" } },
     { "type": "wokwi-led", "id": "led", "top": -60, "left": -60, "attrs": { "color": "red" } },
-    { "type": "wokwi-resistor", "id": "r1", "top": 20, "left": -110, "rotate": 90, "attrs": { "value": "330" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 20, "left": -110, "rotate": 90, "attrs": { "value": "220" } },
     { "type": "wokwi-pushbutton", "id": "cancel", "top": 200, "left": -190, "attrs": { "color": "green", "label": "CANCEL" } },
-    { "type": "wokwi-pushbutton", "id": "sos", "top": 270, "left": -190, "attrs": { "color": "red", "label": "SOS (hold 2 s)" } },
-    { "type": "wokwi-slide-switch", "id": "ext", "top": 220, "left": 190, "attrs": { "value": "1" } },
-    { "type": "wokwi-text", "id": "t1", "top": 300, "left": 150, "attrs": { "text": "12 V present (mock)" } }
+    { "type": "wokwi-pushbutton", "id": "sos", "top": 270, "left": -190, "attrs": { "color": "red", "label": "SOS (hold 2 s)" } }
   ],
   "connections": [
-    [ "esp:TX", "$serialMonitor:RX", "", [] ],
-    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "esp:TX0", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX0", "$serialMonitor:TX", "", [] ],
     [ "imu:VCC", "esp:3V3", "red", [] ],
     [ "imu:GND", "esp:GND.2", "black", [] ],
-    [ "imu:SDA", "esp:21", "green", [] ],
-    [ "imu:SCL", "esp:22", "blue", [] ],
+    [ "imu:SDA", "esp:D21", "green", [] ],
+    [ "imu:SCL", "esp:D22", "blue", [] ],
     [ "bz:1", "esp:GND.1", "black", [] ],
-    [ "bz:2", "esp:25", "orange", [] ],
+    [ "bz:2", "esp:D25", "orange", [] ],
     [ "led:A", "r1:1", "red", [] ],
-    [ "r1:2", "esp:33", "red", [] ],
+    [ "r1:2", "esp:D33", "red", [] ],
     [ "led:C", "esp:GND.1", "black", [] ],
-    [ "cancel:1.r", "esp:32", "green", [] ],
+    [ "cancel:1.r", "esp:D32", "green", [] ],
     [ "cancel:2.r", "esp:GND.1", "black", [] ],
-    [ "sos:1.r", "esp:13", "red", [] ],
-    [ "sos:2.r", "esp:GND.1", "black", [] ],
-    [ "ext:2", "esp:34", "purple", [] ],
-    [ "ext:1", "esp:3V3", "red", [] ],
-    [ "ext:3", "esp:GND.2", "black", [] ]
+    [ "sos:1.r", "esp:D13", "red", [] ],
+    [ "sos:2.r", "esp:GND.1", "black", [] ]
   ],
   "dependencies": {}
 }

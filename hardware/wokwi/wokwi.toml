@@ -1,6 +1,5 @@
 [wokwi]
 version = 1
-# Built by: cd firmware && pio run -e wokwi
-# If you set PLATFORMIO_BUILD_DIR (needed when the repo path contains spaces), point these at that folder instead.
-firmware = '../../firmware/.pio/build/wokwi/firmware.bin'
-elf = '../../firmware/.pio/build/wokwi/firmware.elf'
+# Run ./build.sh first: it builds `pio run -e wokwi` and copies the binaries here.
+firmware = 'build/firmware.bin'
+elf = 'build/firmware.elf'
