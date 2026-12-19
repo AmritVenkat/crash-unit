@@ -70,6 +70,27 @@ def test_two_wheeler_fall_without_spike_still_alerts():
     assert "rider_down" in a.data["flags"]
 
 
+def test_two_wheeler_bike_picked_up_no_alert():
+    # after the fall the bike keeps rotating (rider lifting / pushing it): no rider-down alert
+    tr = crash("two_wheeler", dv_kmh=25, peak_g=12, fall=True, seed=1)
+    for s in tr.samples:
+        if 17.5 < s.t < 40.0:
+            s.gx += 25.0 * (1 if int(s.t * 2) % 2 else -1)
+    ev = run_trace(Detector("two_wheeler"), tr)
+    assert "PRE_ALERT" not in kinds(ev)
+
+
+def test_inactivity_ignores_gravity_error():
+    # accelerometer misreads gravity while lying (as in the Boubezoul dataset), gyro shows stillness
+    tr = crash("two_wheeler", dv_kmh=25, peak_g=12, fall=True, seed=1)
+    for s in tr.samples:
+        if s.t > 17.2:
+            s.ay *= 0.1
+            s.hay *= 0.1
+    ev = run_trace(Detector("two_wheeler"), tr)
+    assert "ALERT" in kinds(ev)
+
+
 def test_cancel_within_window():
     tr = crash("car", dv_kmh=40, peak_g=25, seed=1)
     pre_t = only(run_trace(Detector("car"), tr), "PRE_ALERT").t

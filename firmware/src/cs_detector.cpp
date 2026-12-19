@@ -188,7 +188,8 @@ int Detector::step(const Sample& s, Event* out) {
     ori_.reset(az_.gravity);
   }
   const Vec3& b = az_.gyro_bias;
-  ori_.update(acc, {s.gx - b.x, s.gy - b.y, s.gz - b.z});
+  const Vec3 gyro{s.gx - b.x, s.gy - b.y, s.gz - b.z};
+  ori_.update(acc, gyro);
   const Vec3 lin = ori_.removeGravity(acc);
   const double f = f_smv = lp_.step(smv(lin));
   tilt = ori_.tiltDeg();
@@ -256,7 +257,10 @@ int Detector::step(const Sample& s, Event* out) {
       if (tilt < p_.rollover_deg * 0.5) {
         reset("vehicle upright again");
       } else {
-        if (f >= INACTIVITY_G) still_since_ = s.t;
+        if (std::fabs(gyro.x) >= INACTIVITY_DPS || std::fabs(gyro.y) >= INACTIVITY_DPS ||
+            std::fabs(gyro.z) >= INACTIVITY_DPS) {
+          still_since_ = s.t;
+        }
         if (s.t - still_since_ >= INACTIVITY_S) {
           inc_.rider_down = true;
           n += enterCancelWindow(out + n);

@@ -13,6 +13,10 @@ STATIONARY_WAIT_S = 3.0  # wait before sampling, so the vehicle has settled
 AVERAGE_S = 2.0          # averaging window for gravity + gyro bias
 COMP_ALPHA = 0.98        # complementary filter weight on the gyro path
 ACC_TRUST_LO, ACC_TRUST_HI = 0.85, 1.15  # use accel for tilt only when |a| is near 1 g
+# Fallback when GPS speed is unknown (no fix yet, tunnel, dataset without GPS): treat a sample as
+# "still" when |a| is within 0.03 g of 1 g and every gyro axis reads below 3 deg/s. ASSUMPTION.
+STILL_ACC_G = 0.03
+STILL_GYRO_DPS = 3.0
 
 
 def smv(ax: float, ay: float, az: float) -> float:
@@ -58,7 +62,12 @@ class AutoZero:
 
     def update(self, acc, gyro, gps_speed_kmh) -> bool:
         """Returns True on the sample where a calibration completes."""
-        if gps_speed_kmh is None or gps_speed_kmh >= STATIONARY_KMH:
+        if gps_speed_kmh is None:
+            still = (abs(smv(*acc) - 1.0) < STILL_ACC_G
+                     and max(abs(gyro[0]), abs(gyro[1]), abs(gyro[2])) < STILL_GYRO_DPS)
+        else:
+            still = gps_speed_kmh < STATIONARY_KMH
+        if not still:
             self._restart()
             return False
         self._still_n += 1

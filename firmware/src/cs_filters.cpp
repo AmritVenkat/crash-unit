@@ -39,7 +39,14 @@ void AutoZero::restart() {
 }
 
 bool AutoZero::update(const Vec3& acc, const Vec3& gyro, double speed_kmh) {
-  if (std::isnan(speed_kmh) || speed_kmh >= STATIONARY_KMH) {
+  bool still;
+  if (std::isnan(speed_kmh)) {
+    still = std::fabs(smv(acc) - 1.0) < STILL_ACC_G && std::fabs(gyro.x) < STILL_GYRO_DPS &&
+            std::fabs(gyro.y) < STILL_GYRO_DPS && std::fabs(gyro.z) < STILL_GYRO_DPS;
+  } else {
+    still = speed_kmh < STATIONARY_KMH;
+  }
+  if (!still) {
     restart();
     return false;
   }

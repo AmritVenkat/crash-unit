@@ -43,6 +43,21 @@ def test_autozero_interrupted_by_motion_restarts():
     assert not az.calibrated
 
 
+def test_autozero_without_gps_uses_stillness():
+    az = AutoZero(FS)
+    done = [az.update((0.0, 0.01, 1.0), (0.9, -0.4, 0.2), None) for _ in range(int(5.1 * FS))]
+    assert any(done) and az.calibrated
+    assert np.allclose(az.gyro_bias, [0.9, -0.4, 0.2], atol=1e-6)
+
+
+def test_autozero_without_gps_rejects_motion():
+    az = AutoZero(FS)
+    for i in range(int(10 * FS)):
+        shake = 0.2 * math.sin(2 * math.pi * 3 * i / FS)  # vehicle moving: accel varies
+        az.update((shake, 0.0, 1.0 + shake), (5.0, 0.0, 0.0), None)
+    assert not az.calibrated
+
+
 def _tilted_gravity(deg):
     r = math.radians(deg)
     return (0.0, math.sin(r), math.cos(r))

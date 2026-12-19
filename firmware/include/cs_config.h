@@ -17,7 +17,7 @@ constexpr double MOVING_RECENT_S = 5.0;
 constexpr double MULTI_IMPACT_S = 5.0;
 constexpr double ROLL_CHECK_S = 2.0;
 constexpr double INACTIVITY_S = 3.0;
-constexpr double INACTIVITY_G = 0.3;
+constexpr double INACTIVITY_DPS = 10.0;
 constexpr double INACTIVITY_TIMEOUT_S = 10.0;
 constexpr double STALE_FIX_S = 10.0;
 constexpr double COOLDOWN_S = 30.0;
@@ -29,6 +29,8 @@ constexpr double AVERAGE_S = 2.0;
 constexpr double COMP_ALPHA = 0.98;
 constexpr double ACC_TRUST_LO = 0.85;
 constexpr double ACC_TRUST_HI = 1.15;
+constexpr double STILL_ACC_G = 0.03;
+constexpr double STILL_GYRO_DPS = 3.0;
 
 // severity.py
 constexpr double G = 9.80665;

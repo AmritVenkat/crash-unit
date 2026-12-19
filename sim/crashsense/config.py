@@ -17,7 +17,8 @@ MOVING_RECENT_S = 5.0      # ...within the last 5 s, else impacts/tilts are igno
 MULTI_IMPACT_S = 5.0       # a new impact within 5 s of the last one counts as another impact
 ROLL_CHECK_S = 2.0         # two-wheeler: time allowed after impact for the bike to go down
 INACTIVITY_S = 3.0         # two-wheeler: no movement for this long after the fall...
-INACTIVITY_G = 0.3         # ...means filtered SMV below this
+INACTIVITY_DPS = 10.0      # ...means every bias-corrected gyro axis below this. Gyro, not accel: it does
+                           # not depend on gravity removal (see docs/RESULTS.md, Boubezoul dataset)
 INACTIVITY_TIMEOUT_S = 10.0
 STALE_FIX_S = 10.0         # GPS fix older than this is flagged stale
 COOLDOWN_S = 30.0          # after ALERT/CANCEL, wait before re-arming

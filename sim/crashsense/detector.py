@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .config import (ARM_G, CANCEL_WINDOW_S, COOLDOWN_S, FS, INACTIVITY_G, INACTIVITY_S,
+from .config import (ARM_G, CANCEL_WINDOW_S, COOLDOWN_S, FS, INACTIVITY_DPS, INACTIVITY_S,
                      INACTIVITY_TIMEOUT_S, LPF_HZ, MOVING_KMH, MOVING_RECENT_S, MULTI_IMPACT_S,
                      PREBUFFER_S, PROFILES, ROLL_CHECK_S, STALE_FIX_S)
 from .filters import AutoZero, Biquad, Orientation, smv
@@ -203,7 +203,8 @@ class Detector:
         if self.az.update(acc, (s.gx, s.gy, s.gz), s.speed_kmh) and self.state == "IDLE":
             self.ori.reset(self.az.gravity)
         b = self.az.gyro_bias
-        self.ori.update(acc, (s.gx - b[0], s.gy - b[1], s.gz - b[2]))
+        gyro = (s.gx - b[0], s.gy - b[1], s.gz - b[2])
+        self.ori.update(acc, gyro)
         lin = self.ori.remove_gravity(acc)
         self.f_smv = f = self.lp.step(smv(*lin))
         self.tilt = tilt = self.ori.tilt_deg
@@ -250,7 +251,7 @@ class Detector:
             if tilt < self.p.rollover_deg * 0.5:
                 self._reset("vehicle upright again")
             else:
-                if f >= INACTIVITY_G:
+                if max(abs(gyro[0]), abs(gyro[1]), abs(gyro[2])) >= INACTIVITY_DPS:
                     self._still_since = s.t
                 if s.t - self._still_since >= INACTIVITY_S:
                     self._inc.rider_down = True
