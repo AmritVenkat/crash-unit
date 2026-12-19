@@ -9,3 +9,4 @@ tests/vectors/*.csv
 tests/vectors/*.expected
 tests/vectors/*.sms
 firmware/include/device_config.h
+docs/deck/node_modules/
