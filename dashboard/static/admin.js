@@ -87,7 +87,7 @@
     routeLayer.clearLayers();
     const inc = incidents.find((i) => i.event_id === selected);
     if (!inc || !inc.unit) return;
-    const full = await api("/api/units");
+    const full = await api("/api/fleet");
     const u = full && full.find((x) => x.id === inc.unit);
     if (u && u.path) L.polyline(u.path, { color: "#6cb4ee", weight: 4, opacity: .9 }).addTo(routeLayer);
   }

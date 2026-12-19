@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrashGuard – my vehicle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="/static/twin/twin.css">
+  <link rel="stylesheet" href="/static/twin/unit.css">
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand" id="logo"><span>CrashGuard</span><span class="where">My vehicle</span></div>
+    <label class="sr" for="pick">Vehicle</label>
+    <select class="select num" id="pick"></select>
+    <span class="spacer"></span>
+    <span class="mode" id="mode" tabindex="0">Simulation mode</span>
+    <span class="conn" id="conn" role="status">Connecting</span>
+    <a class="nav-link" href="/admin">Control room</a>
+  </header>
+
+  <main class="page">
+    <section class="hero ok" id="hero" aria-live="assertive">
+      <div class="hero-icon" id="h-icon"></div>
+      <div class="hero-text">
+        <h1 id="h-title">All OK</h1>
+        <p id="h-text">Crash unit armed and watching the road.</p>
+        <div class="hero-facts" id="h-facts"></div>
+      </div>
+      <div class="hero-metric" id="h-metric"></div>
+      <div class="hero-actions">
+        <button class="btn-cancel" id="cancel" hidden>I'm OK, cancel</button>
+        <button class="btn-sos" id="sos" aria-describedby="sos-help"><span class="fill" id="sos-fill"></span><span class="lbl">Hold 2 s for SOS</span></button>
+        <span class="sr" id="sos-help">Press and hold for two seconds to call for help without a crash.</span>
+      </div>
+    </section>
+
+    <div class="grid" id="view"></div>
+  </main>
+<script src="/static/twin/common.js"></script>
+<script src="/static/twin/unit.js"></script>
+</body>
+</html>

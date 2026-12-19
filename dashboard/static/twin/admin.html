@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrashGuard – control room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/static/twin/twin.css">
+  <link rel="stylesheet" href="/static/twin/admin.css">
+</head>
+<body>
+<div class="shell">
+  <header class="appbar">
+    <div class="brand" id="logo"><span>CrashGuard</span><span class="where">Control room</span></div>
+    <nav class="seg" role="tablist" aria-label="Views">
+      <button role="tab" aria-selected="true" data-tab="live">Live operations</button>
+      <button role="tab" aria-selected="false" data-tab="units">Crash units</button>
+      <button role="tab" aria-selected="false" data-tab="model">Model metrics</button>
+    </nav>
+    <span class="spacer"></span>
+    <span class="mode" id="mode" tabindex="0">Simulation mode</span>
+    <span class="conn" id="conn" role="status">Connecting</span>
+    <a class="nav-link" href="/unit" target="_blank" rel="noopener">Vehicle view</a>
+  </header>
+
+  <section class="kpibar" aria-label="Live totals">
+    <div class="kpi hero-kpi" id="k-open"><span class="k">Open incidents</span><span class="v num" id="s-open">0</span></div>
+    <div class="kpi warn-kpi" id="k-cw"><span class="k">In cancel window</span><span class="v num" id="s-cw">0</span></div>
+    <div class="kpi wide-kpi"><span class="k">Ambulances free</span><span class="v num"><span id="s-free">0</span><small>/ <span id="s-amb">0</span></small></span><div class="bar" id="s-amb-bar"><i style="width:0"></i></div></div>
+    <div class="kpi"><span class="k">Hospital beds free</span><span class="v num" id="s-beds">0</span></div>
+    <div class="kpi minor"><span class="k">Closed</span><span class="v num" id="s-closed">0</span></div>
+    <div class="kpi minor"><span class="k">False alarms</span><span class="v num" id="s-fa">0</span></div>
+
+    <div class="sim" role="group" aria-label="Simulator">
+      <div class="sim-row">
+        <label class="rate" for="rate"><span>One crash every</span> <output class="num" id="rate-v">10 s</output></label>
+        <input type="range" id="rate" min="3" max="60" step="1" value="10">
+        <button class="btn icon-btn" id="pause" aria-label="Pause simulated crashes"></button>
+      </div>
+      <div class="sim-row">
+        <select class="select" id="sim-city" aria-label="City for a simulated crash"><option value="">Any city</option></select>
+        <select class="select" id="sim-kind" aria-label="Event type for a simulated crash"><option value="">Any event</option></select>
+        <button class="btn primary" id="sim">Simulate crash</button>
+      </div>
+      <div class="sim-meta"><span id="s-model">–</span><span>Ambulances at <b class="num" id="s-speed">10</b>× speed</span></div>
+    </div>
+  </section>
+
+  <main>
+    <!-- LIVE -->
+    <section class="tab live" id="tab-live">
+      <aside class="feed" aria-label="Incidents">
+        <div class="feed-head">
+          <h2>Incidents <span class="muted num" id="feed-n"></span></h2>
+          <select class="select" id="city" aria-label="Filter by city"><option value="">All cities</option></select>
+        </div>
+        <div class="chips" role="radiogroup" aria-label="Filter by status" id="chips">
+          <button role="radio" aria-checked="true" data-f="all">All</button>
+          <button role="radio" aria-checked="false" data-f="active">Active <b id="c-active"></b></button>
+          <button role="radio" aria-checked="false" data-f="cw">Cancel window <b id="c-cw"></b></button>
+          <button role="radio" aria-checked="false" data-f="closed">Closed</button>
+          <button role="radio" aria-checked="false" data-f="fa">False alarms</button>
+        </div>
+        <ol id="incidents" aria-live="polite"></ol>
+        <p class="feed-empty" id="feed-empty">No incidents match this filter.</p>
+      </aside>
+      <div class="mapwrap">
+        <div id="map" aria-label="Live map of vehicles, ambulances, hospitals and incidents"></div>
+        <div class="legend" aria-label="Map legend">
+          <span><i class="dot" style="background:var(--ok)"></i>Free</span>
+          <span><i class="dot" style="background:var(--accent)"></i>Responding</span>
+          <span><i class="dot" style="background:var(--violet)"></i>To hospital</span>
+          <span><i class="hos-ic sm">+</i>Hospital</span>
+          <span><i class="inc-dot"></i>Incident</span>
+        </div>
+        <p class="map-hint" id="map-hint">Zoom in on a city to see every ambulance</p>
+      </div>
+      <section class="detail" id="detail" aria-live="polite">
+        <div class="detail-empty"><div class="de-ic" id="de-ic"></div><h3>No incident selected</h3><p class="muted">Crashes arrive one at a time. Pick one from the list or the map to follow its chain.</p></div>
+      </section>
+    </section>
+
+    <!-- UNITS -->
+    <section class="tab units" id="tab-units" hidden>
+      <aside class="ulist"><div class="feed-head"><h2>Crash units <span class="muted num" id="u-n"></span></h2></div><ol id="units"></ol></aside>
+      <div class="ufull"><div class="u-head" id="u-head"></div><div id="ufull"></div></div>
+    </section>
+
+    <!-- MODEL -->
+    <section class="tab model" id="tab-model" hidden><div id="model"><p class="muted">Loading metrics…</p></div></section>
+  </main>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/twin/common.js"></script>
+<script src="/static/twin/admin.js"></script>
+</body>
+</html>

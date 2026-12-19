@@ -13,7 +13,7 @@
    - **No phone:** the ambulance is **SIMULATED**. It drives along the OSRM road route at 10× speed (set with `CS_SIM_SPEED`). The page says this.
 5. **No automatic dispatch** for GREEN alerts (call back to verify) or alerts without a location (call back for the location).
 
-Everything is logged live on `/admin`, printed in the server terminal, and shown by `python sim/watch.py`.
+Everything is logged live on `/control`, printed in the server terminal, and shown by `python sim/watch.py`.
 
 ## Try it
 
@@ -22,7 +22,7 @@ uvicorn dashboard.app:app --host 0.0.0.0 --port 8000
 python sim/demo_live.py        # SIMULATED crashes at 5 places, one crew declines
 ```
 
-- **Control room:** http://localhost:8000/admin
+- **Control room:** http://localhost:8000/control (the digital-twin control room is now /admin, see docs/TWIN.md)
 - **One ambulance's crew page:** http://localhost:8000/crew/AMB-02, or click a unit in the fleet bar.
 
 ## Crew phones (real GPS)

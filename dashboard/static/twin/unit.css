@@ -1,0 +1,63 @@
+/* User (in-vehicle) view */
+.page { max-width: 1240px; margin: 0 auto; padding: var(--sp-5); display: grid; gap: var(--sp-5); }
+#pick { min-width: 150px; }
+
+/* ---------------------------------------------------------------- hero: the one dramatic element */
+.hero {
+  --tone: var(--ok); --tone-soft: var(--ok-soft);
+  position: relative; overflow: hidden; display: grid; grid-template-columns: auto 1fr auto auto; align-items: center;
+  gap: var(--sp-5); padding: var(--sp-6); border-radius: var(--r-4); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
+  background: radial-gradient(600px 240px at 0% 0%, var(--tone-soft), transparent 70%), var(--surface);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .02) inset, 0 20px 60px -20px color-mix(in srgb, var(--tone) 30%, transparent);
+  transition: border-color .4s, box-shadow .4s;
+}
+.hero.warn { --tone: var(--warn); --tone-soft: rgba(245, 181, 61, .2); animation: heropulse 1s ease-in-out infinite; }
+.hero.alert { --tone: var(--crit); --tone-soft: rgba(242, 85, 90, .22); }
+.hero.help { --tone: var(--accent); --tone-soft: rgba(110, 168, 254, .18); }
+.hero.done { --tone: var(--faint); --tone-soft: rgba(90, 104, 128, .12); }
+@keyframes heropulse { 50% { box-shadow: 0 0 0 1px rgba(255, 255, 255, .02) inset, 0 0 0 6px rgba(245, 181, 61, .12), 0 20px 60px -10px rgba(245, 181, 61, .45); } }
+
+.hero-icon { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; color: var(--tone); background: var(--tone-soft); position: relative; }
+.hero-icon svg { width: 34px; height: 34px; }
+.hero-icon::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 1px solid var(--tone); opacity: .3; }
+.hero.ok .hero-icon::after { animation: breathe 3s ease-in-out infinite; }
+.hero.alert .hero-icon::after, .hero.help .hero-icon::after { animation: ring 1.6s ease-out infinite; }
+@keyframes breathe { 50% { transform: scale(1.08); opacity: .1; } }
+@keyframes ring { from { transform: scale(.9); opacity: .6; } to { transform: scale(1.5); opacity: 0; } }
+
+.hero-text h1 { font-size: 34px; line-height: 1.1; font-weight: 600; letter-spacing: -.025em; }
+.hero-text p { margin-top: var(--sp-2); font-size: 16px; color: var(--muted); max-width: 56ch; }
+.hero-facts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.fact { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px var(--sp-3); border-radius: 999px; font-size: 12.5px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); color: var(--muted); }
+.fact b { color: var(--text); font-weight: 500; }
+
+.hero-metric { text-align: center; min-width: 140px; }
+.ring { width: 132px; height: 132px; display: block; margin: 0 auto; }
+.ring .trk { stroke: rgba(255, 255, 255, .06); }
+.ring .prg { stroke: var(--tone); transition: stroke-dashoffset .25s linear; filter: drop-shadow(0 0 6px var(--tone)); }
+.ring text { font: 600 40px var(--mono); fill: var(--text); }
+.ring .u { font: 500 11px var(--ui); fill: var(--muted); }
+.big-metric .n { font: 600 56px/1 var(--mono); letter-spacing: -.03em; color: var(--text); }
+.big-metric .u { font-size: 14px; color: var(--muted); margin-top: var(--sp-1); }
+
+.hero-actions { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 200px; }
+.btn-sos, .btn-cancel { height: 56px; border-radius: var(--r-3); font-size: 16px; font-weight: 600; cursor: pointer; border: 0; padding: 0 var(--sp-5); }
+.btn-cancel { background: var(--text); color: #0a0f17; }
+.btn-cancel:hover { background: #fff; }
+.btn-sos { position: relative; overflow: hidden; color: #fff; background: rgba(242, 85, 90, .12); border: 1.5px solid rgba(242, 85, 90, .55); touch-action: none; user-select: none; }
+.btn-sos:hover { background: rgba(242, 85, 90, .2); }
+.btn-sos .fill { position: absolute; inset: 0; background: var(--crit); transform-origin: left; transform: scaleX(0); }
+.btn-sos .lbl { position: relative; }
+
+
+@media (max-width: 1000px) {
+  .hero { grid-template-columns: auto 1fr; padding: var(--sp-5); }
+  .hero-metric, .hero-actions { grid-column: 1 / -1; }
+  .hero-actions { flex-direction: row; } .hero-actions > * { flex: 1; }
+}
+@media (max-width: 600px) {
+  .page { padding: var(--sp-3); }
+  .appbar { flex-wrap: wrap; padding: var(--sp-3); }
+  .hero-text h1 { font-size: 26px; }
+  .hero-icon { width: 52px; height: 52px; }
+}

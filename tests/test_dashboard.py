@@ -176,8 +176,8 @@ def _post_red(client, auto=False):
     return client.post("/api/incidents", json=p).json()
 
 
-def test_admin_page_served(client):
-    r = client.get("/admin")
+def test_control_page_served(client):
+    r = client.get("/control")  # the original control room moved here; /admin is the digital twin
     assert r.status_code == 200 and "Control room" in r.text
 
 
@@ -193,12 +193,12 @@ def test_assign_status_close_frees_unit(client):
     _post_red(client)
     inc = client.post("/api/incidents/a1b2c3d4/assign", json={"unit_id": "AMB-01"}).json()
     assert inc["status"] == "dispatched" and inc["unit"] == "AMB-01"
-    units = {u["id"]: u for u in client.get("/api/units").json()}
+    units = {u["id"]: u for u in client.get("/api/fleet").json()}
     assert units["AMB-01"]["status"] == "en route"
     client.post("/api/incidents/a1b2c3d4/status", json={"status": "on_scene"})
-    assert {u["id"]: u for u in client.get("/api/units").json()}["AMB-01"]["status"] == "on scene"
+    assert {u["id"]: u for u in client.get("/api/fleet").json()}["AMB-01"]["status"] == "on scene"
     client.post("/api/incidents/a1b2c3d4/status", json={"status": "closed", "note": "patient handed over"})
-    units = {u["id"]: u for u in client.get("/api/units").json()}
+    units = {u["id"]: u for u in client.get("/api/fleet").json()}
     assert units["AMB-01"]["status"] == "available" and units["AMB-01"]["incident"] is None
     texts = [e["text"] for e in client.get("/api/log").json()]
     assert any("patient handed over" in t for t in texts)
@@ -229,7 +229,7 @@ def test_reset_clears_log_and_fleet(client):
     client.delete("/api/incidents")
     assert [e["kind"] for e in client.get("/api/log").json()] == ["reset"]
     client.post("/api/settings", json={"auto_dispatch": False})
-    assert all(u["status"] == "available" for u in client.get("/api/units").json())
+    assert all(u["status"] == "available" for u in client.get("/api/fleet").json())
 
 
 def test_suggestion_updates_when_unit_taken(client):
@@ -268,7 +268,7 @@ def _crash(c, eid, where, sev="RED", veh="car"):
 
 
 def _unit(c, uid):
-    return next(u for u in c.get("/api/units").json() if u["id"] == uid)
+    return next(u for u in c.get("/api/fleet").json() if u["id"] == uid)
 
 
 def test_offer_goes_to_nearest_unit_for_each_place(live):
@@ -335,7 +335,7 @@ def test_green_and_unknown_location_not_auto_dispatched(live):
     nofix = c.post("/api/incidents", json={"event_id": "dddd0004", "severity": "RED", "vehicle_type": "car",
                                            "lat": None, "lon": None, "epoch": 1797000000, "flags": []}).json()
     assert nofix["offer_unit"] is None
-    assert all(u["status"] == "available" for u in c.get("/api/units").json())
+    assert all(u["status"] == "available" for u in c.get("/api/fleet").json())
 
 
 def test_dispatcher_override_withdraws_offer(live):

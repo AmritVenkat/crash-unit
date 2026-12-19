@@ -3,7 +3,7 @@
     python sim/demo_live.py               # needs the dashboard running on http://localhost:8000
     python sim/demo_live.py --fast        # shorter pauses
 
-Watch /admin while it runs:
+Watch /control while it runs:
   * each crash is offered to the nearest FREE ambulance (from where that ambulance is right now);
   * simulated crews accept after 3 s and drive along the road route (sped up, shown on the page);
   * the crew of AMB-03 "declines" one job so you can see the offer move to the next nearest unit.
@@ -99,7 +99,7 @@ def main() -> None:
     wait()
 
     say("3. Truck rollover on the Poonamallee bypass: AMB-04 crew declines on its phone, so the offer moves on")
-    u3 = next(u for u in call("GET", "/api/units") if u["id"] == "AMB-04")
+    u3 = next(u for u in call("GET", "/api/fleet") if u["id"] == "AMB-04")
     call("POST", "/api/units/AMB-04/position", {"lat": u3["lat"], "lon": u3["lon"]})  # AMB-04 now 'has a phone'
     inc = crash("truck_rollover", "both", "Poonamallee bypass")
     wait(0.5)

@@ -28,7 +28,7 @@
   // ---------- unit picker (/crew) ----------
   async function showPicker() {
     $("pick").hidden = false;
-    const units = await api("/api/units");
+    const units = await api("/api/fleet");
     if (!units) return;
     $("units").replaceChildren(...units.map((u) => {
       const li = el("li");

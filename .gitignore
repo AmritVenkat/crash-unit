@@ -11,3 +11,7 @@ tests/vectors/*.sms
 firmware/include/device_config.h
 docs/deck/node_modules/
 hardware/wokwi/build/
+# Office / LibreOffice lock files
+~$*
+.~lock.*
+.impeccable/

@@ -1,10 +1,13 @@
 """Crash alert dashboard (FastAPI).
 
 Run:  uvicorn dashboard.app:app --port 8000      (from the repo root)
-  /admin        control room: every incident and field, live fleet map, dispatch, full live log
+  /admin        DIGITAL TWIN control room (dashboard/twin.py): 5 cities, 100 ambulances, live crashes, ML metrics
+  /unit         user (in-vehicle) view of one crash unit, real ESP32 signals marked LIVE HARDWARE
+  /control      original control room: every incident and field, live fleet map, dispatch, full live log
   /crew/<id>    ambulance crew phone page: gets the job offer, accept/decline, shares live GPS
   /             dispatcher view (map first);  /ambulance  read-only crew view (older)
   /api/stream   Server-Sent Events: log entries (default event) and fleet positions (event: fleet)
+  /api/fleet    the original 5-unit demo fleet (the crew pages use it); /api/units is the twin's (see twin.py)
 
 How an alert reaches an ambulance:
   1. A RED or YELLOW alert with a location arrives (HTTP or SMS).
@@ -39,6 +42,7 @@ if str(ROOT / "sim") not in sys.path:
 from crashsense.sms import decode_sms  # noqa: E402
 
 from . import fleet, routing  # noqa: E402
+from . import twin as twin_mod  # noqa: E402
 from .hospitals import haversine_km, load_hospitals  # noqa: E402
 from .rules import recommend  # noqa: E402
 
@@ -67,7 +71,8 @@ def _short(base: str) -> str:
 
 
 def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo: bool | None = None,
-               clock: Callable[[], float] = time.monotonic, background: bool = True) -> FastAPI:
+               clock: Callable[[], float] = time.monotonic, background: bool = True,
+               twin_world=None) -> FastAPI:
     hospitals = load_hospitals(hospitals_csv)
     incidents: dict[str, dict] = {}
     log: list[dict] = []
@@ -372,8 +377,9 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     # ------------------------------------------------------------------ app
     @contextlib.asynccontextmanager
     async def lifespan(_app):
-        task = None
+        task = twin_task = None
         if background:
+            twin_task = asyncio.create_task(twin.run())
             async def loop():
                 last = clock()
                 while True:
@@ -386,12 +392,14 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                     last = now
             task = asyncio.create_task(loop())
         yield
-        if task:
-            task.cancel()
+        for t in (task, twin_task):
+            if t:
+                t.cancel()
 
     app = FastAPI(title="Crash unit dashboard (demo)", lifespan=lifespan)
     app.state.tick = tick
     app.state.units = units
+    twin = twin_mod.attach(app, twin_world)
 
     @app.post("/api/incidents")
     async def post_incident(payload: dict):
@@ -468,7 +476,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         return emit("note", text[:500], eid)
 
     # ---- crew endpoints (the /crew/<id> phone page calls these)
-    @app.get("/api/units")
+    @app.get("/api/fleet")
     async def list_units():
         return fleet_view()
 
@@ -598,8 +606,8 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     async def dispatcher():
         return FileResponse(STATIC / "dispatcher.html")
 
-    @app.get("/admin")
-    async def admin():
+    @app.get("/control")
+    async def control():
         return FileResponse(STATIC / "admin.html")
 
     @app.get("/crew")
