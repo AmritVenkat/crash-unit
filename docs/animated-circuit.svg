@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 460" width="1400" height="460" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Crash unit signal flow: sensors, ESP32, filtering, severity, 15 s cancel gate, 4G or SMS fallback, dashboard, with backup battery on power cut</title>
+  <defs>
+    <pattern id="vias" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="1.3" fill="#1d4a50"/>
+    </pattern>
+    <filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1400" height="460">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="pglow" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+  <style>
+    .board { fill: #0d2a2f; }
+    .trace { stroke: #b8925a; stroke-width: 4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .chip { fill: #111a1e; stroke: #7a9a92; stroke-width: 1.5; }
+    .pad { fill: #c9a56a; }
+    .lbl { fill: #eef3ee; font-size: 17px; font-weight: 700; }
+    .sub { fill: #9fb8b1; font-size: 12.5px; }
+    .note { fill: #9fb8b1; font-size: 12px; }
+    .pkt { fill: #ffe7a0; }
+  </style>
+
+  <rect width="1400" height="460" rx="20" class="board"/>
+  <rect width="1400" height="460" rx="20" fill="url(#vias)"/>
+  <text x="34" y="44" class="lbl" font-size="20">Chassis-mounted crash unit: how an alert gets out</text>
+  <text x="34" y="66" class="note">Timing sped up for display. The real cancel window is 15 s. Simulated flow, not a recording of hardware.</text>
+
+  <!-- ============ traces ============ -->
+  <path id="t1" class="trace" d="M170 210 H230"/>
+  <path id="t2" class="trace" d="M380 210 H440"/>
+  <path id="t3" class="trace" d="M590 210 H640"/>
+  <path id="t4" class="trace" d="M790 210 H834"/>
+  <path id="t5" class="trace" d="M926 210 H960 V110 H1000"/>
+  <path id="t6" class="trace" d="M926 210 H960 V310 H1000"/>
+  <path id="t7" class="trace" d="M1150 110 H1185 V190 H1220"/>
+  <path id="t8" class="trace" d="M1150 310 H1185 V230 H1220"/>
+  <!-- power traces -->
+  <path id="p12" class="trace" d="M95 372 V340 H280 V270"/>
+  <path id="pbat" class="trace" d="M330 372 V270"/>
+
+  <!-- ============ chips ============ -->
+  <g>
+    <rect x="40" y="160" width="130" height="100" rx="6" class="chip"/>
+    <text x="54" y="196" class="lbl">IMU</text>
+    <text x="54" y="216" class="sub">MPU6050 ±16 g</text>
+    <text x="54" y="233" class="sub">ADXL375 ±200 g</text>
+    <text x="54" y="250" class="sub">+ GPS</text>
+  </g>
+  <g>
+    <rect x="230" y="150" width="150" height="120" rx="6" class="chip"/>
+    <text x="246" y="194" class="lbl">ESP32</text>
+    <text x="246" y="214" class="sub">200 Hz sampling</text>
+    <text x="246" y="231" class="sub">10 s pre-crash buffer</text>
+    <rect x="240" y="146" width="8" height="5" class="pad"/><rect x="262" y="146" width="8" height="5" class="pad"/>
+    <rect x="284" y="146" width="8" height="5" class="pad"/><rect x="306" y="146" width="8" height="5" class="pad"/>
+    <rect x="328" y="146" width="8" height="5" class="pad"/><rect x="350" y="146" width="8" height="5" class="pad"/>
+  </g>
+  <g>
+    <rect x="440" y="170" width="150" height="80" rx="6" class="chip"/>
+    <text x="456" y="204" class="lbl">Filtering</text>
+    <text x="456" y="224" class="sub">SMV, low-pass,</text>
+    <text x="456" y="240" class="sub">gravity removed</text>
+  </g>
+  <g>
+    <rect x="640" y="170" width="150" height="80" rx="6" class="chip"/>
+    <text x="656" y="202" class="lbl">Severity</text>
+    <text x="656" y="222" class="sub">peak g, Delta-V</text>
+    <!-- G / Y / R LEDs -->
+    <circle cx="664" cy="236" r="6" fill="#1c3b2a"><animate attributeName="fill" dur="12s" repeatCount="indefinite"
+      values="#1c3b2a;#1c3b2a;#3bb273;#1c3b2a;#1c3b2a;#1c3b2a" keyTimes="0;0.18;0.21;0.24;0.9;1"/></circle>
+    <circle cx="684" cy="236" r="6" fill="#3d3313"><animate attributeName="fill" dur="12s" repeatCount="indefinite"
+      values="#3d3313;#3d3313;#f2b01e;#3d3313;#3d3313" keyTimes="0;0.22;0.25;0.28;1"/></circle>
+    <circle cx="704" cy="236" r="6" fill="#3d1a1b"><animate attributeName="fill" dur="12s" repeatCount="indefinite"
+      values="#3d1a1b;#3d1a1b;#e5484d;#e5484d;#3d1a1b;#3d1a1b" keyTimes="0;0.27;0.3;0.92;0.95;1"/></circle>
+    <!-- severity halo pulses through green, yellow, red -->
+    <rect x="636" y="166" width="158" height="88" rx="9" fill="none" stroke-width="3" stroke="#3bb273" opacity="0">
+      <animate attributeName="stroke" dur="12s" repeatCount="indefinite"
+        values="#3bb273;#3bb273;#f2b01e;#e5484d;#e5484d" keyTimes="0;0.21;0.25;0.29;1"/>
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite"
+        values="0;0;1;0.4;1;0.4;1;0" keyTimes="0;0.18;0.22;0.26;0.3;0.5;0.7;0.75"/>
+    </rect>
+  </g>
+
+  <!-- cancel gate with countdown ring -->
+  <g>
+    <circle cx="880" cy="210" r="46" fill="#111a1e" stroke="#7a9a92" stroke-width="1.5"/>
+    <circle cx="880" cy="210" r="38" fill="none" stroke="#24403f" stroke-width="7"/>
+    <circle cx="880" cy="210" r="38" fill="none" stroke="#e5484d" stroke-width="7" stroke-linecap="round"
+            stroke-dasharray="238.8" stroke-dashoffset="0" transform="rotate(-90 880 210)" opacity="0">
+      <animate attributeName="stroke-dashoffset" dur="12s" repeatCount="indefinite"
+        values="0;0;238.8;238.8" keyTimes="0;0.31;0.7;1"/>
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite"
+        values="0;0;1;1;0;0" keyTimes="0;0.3;0.31;0.7;0.71;1"/>
+    </circle>
+    <text x="880" y="207" text-anchor="middle" class="lbl" font-size="15">15 s</text>
+    <text x="880" y="224" text-anchor="middle" class="sub" font-size="11">cancel</text>
+    <text x="880" y="282" text-anchor="middle" class="note">buzzer + LED,</text>
+    <text x="880" y="298" text-anchor="middle" class="note">occupant can cancel</text>
+  </g>
+
+  <g>
+    <rect x="1000" y="82" width="150" height="56" rx="6" class="chip"/>
+    <text x="1012" y="108" class="lbl" font-size="13.5">4G HTTP / MQTT</text>
+    <text x="1014" y="126" class="sub">full JSON payload</text>
+    <!-- "no signal" mark -->
+    <g opacity="0">
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.79;0.8;0.9;0.91;1"/>
+      <circle cx="1150" cy="84" r="13" fill="#e5484d"/>
+      <path d="M1144 78 L1156 90 M1156 78 L1144 90" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+      <text x="1000" y="160" class="note">no data coverage, retrying</text>
+    </g>
+  </g>
+  <g>
+    <rect x="1000" y="282" width="150" height="56" rx="6" class="chip"/>
+    <text x="1014" y="308" class="lbl" font-size="15">SMS fallback</text>
+    <text x="1014" y="326" class="sub">≤ 160 chars, CRC</text>
+  </g>
+  <g>
+    <rect x="1220" y="150" width="150" height="120" rx="6" class="chip"/>
+    <text x="1236" y="190" class="lbl">Dashboard</text>
+    <text x="1236" y="210" class="sub">dispatcher +</text>
+    <text x="1236" y="226" class="sub">ambulance view</text>
+    <rect x="1236" y="238" width="60" height="18" rx="3" fill="#e5484d" opacity="0.15">
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0.15;0.15;1;0.6;1;0.15" keyTimes="0;0.92;0.93;0.95;0.97;1"/>
+    </rect>
+    <text x="1244" y="252" fill="#111a1e" font-size="12" font-weight="700">RED</text>
+  </g>
+
+  <!-- power -->
+  <g>
+    <rect x="40" y="372" width="110" height="52" rx="6" class="chip"/>
+    <text x="54" y="396" class="lbl" font-size="15">12 V</text>
+    <text x="54" y="414" class="sub">vehicle supply</text>
+    <rect x="260" y="372" width="150" height="52" rx="6" class="chip"/>
+    <text x="274" y="396" class="lbl" font-size="15">Backup cell</text>
+    <text x="274" y="414" class="sub">18650, power-path</text>
+    <!-- 12 V trace dims during the power cut -->
+    <path d="M95 372 V340 H280 V270" stroke="#ffd27a" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.9" filter="url(#glow)">
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0.9;0.9;0.05;0.05;0.9" keyTimes="0;0.4;0.42;0.85;0.87"/>
+    </path>
+    <!-- battery path lights up -->
+    <path d="M330 372 V270" stroke="#7cf0b4" stroke-width="5" fill="none" stroke-linecap="round" opacity="0" filter="url(#glow)">
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;0.6;1;0.6;1;0;0" keyTimes="0;0.41;0.43;0.55;0.62;0.72;0.8;0.86;1"/>
+    </path>
+    <g opacity="0">
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.42;0.44;0.84;0.86;1"/>
+      <text x="430" y="392" fill="#7cf0b4" font-size="13" font-weight="700">12 V lost in the crash: backup cell takes over,</text>
+      <text x="430" y="410" fill="#7cf0b4" font-size="13" font-weight="700">alert carries the power_cut flag</text>
+    </g>
+  </g>
+
+  <!-- ============ packets ============ -->
+  <!-- continuous sensor stream -->
+  <circle r="5" class="pkt" filter="url(#pglow)"><animateMotion dur="1.2s" repeatCount="indefinite"><mpath href="#t1"/></animateMotion></circle>
+  <circle r="5" class="pkt" filter="url(#pglow)"><animateMotion dur="1.2s" begin="0.6s" repeatCount="indefinite"><mpath href="#t1"/></animateMotion></circle>
+  <circle r="5" class="pkt" filter="url(#pglow)"><animateMotion dur="1.2s" begin="0.3s" repeatCount="indefinite"><mpath href="#t2"/></animateMotion></circle>
+  <circle r="5" class="pkt" filter="url(#pglow)"><animateMotion dur="1.2s" begin="0.9s" repeatCount="indefinite"><mpath href="#t2"/></animateMotion></circle>
+  <!-- the crash event: one bright packet travels the whole story in a 12 s cycle -->
+  <circle r="8" fill="#ff6b6b" filter="url(#pglow)" opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.14;0.15;0.3;0.31;1"/>
+    <animateMotion dur="12s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.15;0.3;1" calcMode="linear"
+      path="M440 210 H834"/>
+  </circle>
+  <circle r="8" fill="#ff6b6b" filter="url(#pglow)" opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.7;0.71;0.8;0.81;1"/>
+    <animateMotion dur="12s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.7;0.8;1" calcMode="linear">
+      <mpath href="#t5"/>
+    </animateMotion>
+  </circle>
+  <circle r="8" fill="#ff6b6b" filter="url(#pglow)" opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.8;0.81;0.86;0.87;1"/>
+    <animateMotion dur="12s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.81;0.86;1" calcMode="linear">
+      <mpath href="#t6"/>
+    </animateMotion>
+  </circle>
+  <circle r="8" fill="#ff6b6b" filter="url(#pglow)" opacity="0">
+    <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.86;0.87;0.92;0.93;1"/>
+    <animateMotion dur="12s" repeatCount="indefinite" keyPoints="0;0;1;1" keyTimes="0;0.87;0.92;1" calcMode="linear">
+      <mpath href="#t8"/>
+    </animateMotion>
+  </circle>
+
+  <!-- captions that follow the story -->
+  <g font-size="14" font-weight="700" fill="#ffe7a0">
+    <text x="440" y="130" opacity="0">impact detected
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.14;0.15;0.3;0.31;1"/></text>
+    <text x="640" y="130" opacity="0">classified RED (heuristic)
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.29;0.3;0.7;0.71;1"/></text>
+    <text x="1000" y="380" opacity="0">sent by SMS
+      <animate attributeName="opacity" dur="12s" repeatCount="indefinite" values="0;0;1;1;0" keyTimes="0;0.84;0.85;0.97;1"/></text>
+  </g>
+</svg>
