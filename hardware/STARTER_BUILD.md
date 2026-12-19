@@ -31,6 +31,8 @@ The Wokwi diagram matches this kit exactly. Follow [wokwi/README.md](wokwi/READM
 
 ## Step 2: wire it
 
+![Starter kit wiring diagram](starter_wiring.png)
+
 | from | to ESP32 pin | note |
 |---|---|---|
 | MPU6050 VCC | 3V3 | GY-521 boards take 3.3–5 V; use 3V3 |

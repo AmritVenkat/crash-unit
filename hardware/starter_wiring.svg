@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 720" width="900" height="720" font-family="Segoe UI, Arial, sans-serif">
+  <title>Starter kit wiring: ESP32 30-pin, MPU6050, LED, buzzer, two buttons</title>
+  <rect width="900" height="720" fill="#ffffff"/>
+  <text x="30" y="34" font-size="22" font-weight="700" fill="#1d2633">Starter kit wiring</text>
+  <text x="30" y="56" font-size="13" fill="#4a5566">ESP32 (30-pin) + MPU6050 + LED + buzzer + 2 buttons. Match the pin names printed on YOUR board, not the position.</text>
+
+  <!-- ===== wires (drawn first, under the parts) ===== -->
+  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- ground bus on the left -->
+    <path d="M60 200 V500 H330" stroke="#1d2633"/>
+    <!-- CANCEL: D32 -> button -> GND -->
+    <path d="M330 260 H300 V200 H210" stroke="#2e9d57"/>
+    <path d="M130 200 H60" stroke="#1d2633"/>
+    <!-- LED: D33 -> 220R -> LED -> GND -->
+    <path d="M330 290 H285" stroke="#d9534f"/>
+    <path d="M235 290 H190" stroke="#d9534f"/>
+    <path d="M150 290 H60" stroke="#1d2633"/>
+    <!-- BUZZER: D25 -> buzzer -> GND -->
+    <path d="M330 320 H300 V380 H200" stroke="#e8890c"/>
+    <path d="M140 380 H60" stroke="#1d2633"/>
+    <!-- SOS: D13 -> button -> GND -->
+    <path d="M330 470 H210" stroke="#c0392b"/>
+    <path d="M130 470 H60" stroke="#1d2633"/>
+    <!-- MPU6050 -->
+    <path d="M530 140 H555 V400 H680" stroke="#2f6fd6"/>
+    <path d="M530 230 H548 A7 7 0 0 1 562 230 H570 V380 H680" stroke="#1aa3a3"/>
+    <path d="M530 500 H610 V420 H680" stroke="#1d2633"/>
+    <path d="M530 530 H640 V440 H680" stroke="#d62d2d"/>
+  </g>
+  <!-- junction dots on the ground bus -->
+  <g fill="#1d2633">
+    <circle cx="60" cy="290" r="5"/><circle cx="60" cy="380" r="5"/><circle cx="60" cy="470" r="5"/>
+  </g>
+  <text x="66" y="192" font-size="12" fill="#1d2633" font-weight="700">GND line</text>
+
+  <!-- ===== ESP32 board ===== -->
+  <rect x="330" y="60" width="200" height="500" rx="10" fill="#1f2a3a"/>
+  <rect x="380" y="66" width="100" height="34" rx="3" fill="#3b4a60"/>
+  <text x="430" y="88" font-size="11" fill="#cfd8e3" text-anchor="middle">antenna</text>
+  <text x="430" y="300" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">ESP32</text>
+  <text x="430" y="320" font-size="12" fill="#cfd8e3" text-anchor="middle">DevKit, 30 pins</text>
+  <rect x="405" y="552" width="50" height="30" rx="4" fill="#9aa7b8"/>
+  <text x="430" y="606" font-size="12" fill="#1d2633" text-anchor="middle">USB to power bank / laptop</text>
+  <g font-size="12" fill="#cfd8e3">
+    <!-- left pins -->
+    <g text-anchor="start">
+      <text x="342" y="114">EN</text><text x="342" y="144">VP</text><text x="342" y="174">VN</text>
+      <text x="342" y="204">D34</text><text x="342" y="234">D35</text>
+      <text x="342" y="264" fill="#ffffff" font-weight="700">D32</text>
+      <text x="342" y="294" fill="#ffffff" font-weight="700">D33</text>
+      <text x="342" y="324" fill="#ffffff" font-weight="700">D25</text>
+      <text x="342" y="354">D26</text><text x="342" y="384">D27</text><text x="342" y="414">D14</text>
+      <text x="342" y="444">D12</text>
+      <text x="342" y="474" fill="#ffffff" font-weight="700">D13</text>
+      <text x="342" y="504" fill="#ffffff" font-weight="700">GND</text>
+      <text x="342" y="534">VIN</text>
+    </g>
+    <!-- right pins -->
+    <g text-anchor="end">
+      <text x="518" y="114">D23</text>
+      <text x="518" y="144" fill="#ffffff" font-weight="700">D22</text>
+      <text x="518" y="174">TX0</text><text x="518" y="204">RX0</text>
+      <text x="518" y="234" fill="#ffffff" font-weight="700">D21</text>
+      <text x="518" y="264">D19</text><text x="518" y="294">D18</text><text x="518" y="324">D5</text>
+      <text x="518" y="354">TX2</text><text x="518" y="384">RX2</text><text x="518" y="414">D4</text>
+      <text x="518" y="444">D2</text><text x="518" y="474">D15</text>
+      <text x="518" y="504" fill="#ffffff" font-weight="700">GND</text>
+      <text x="518" y="534" fill="#ffffff" font-weight="700">3V3</text>
+    </g>
+  </g>
+  <g fill="#c9a227">
+    <circle cx="330" cy="110" r="4"/><circle cx="330" cy="140" r="4"/><circle cx="330" cy="170" r="4"/><circle cx="330" cy="200" r="4"/><circle cx="330" cy="230" r="4"/>
+    <circle cx="330" cy="260" r="6"/><circle cx="330" cy="290" r="6"/><circle cx="330" cy="320" r="6"/><circle cx="330" cy="350" r="4"/><circle cx="330" cy="380" r="4"/>
+    <circle cx="330" cy="410" r="4"/><circle cx="330" cy="440" r="4"/><circle cx="330" cy="470" r="6"/><circle cx="330" cy="500" r="6"/><circle cx="330" cy="530" r="4"/>
+    <circle cx="530" cy="110" r="4"/><circle cx="530" cy="140" r="6"/><circle cx="530" cy="170" r="4"/><circle cx="530" cy="200" r="4"/><circle cx="530" cy="230" r="6"/>
+    <circle cx="530" cy="260" r="4"/><circle cx="530" cy="290" r="4"/><circle cx="530" cy="320" r="4"/><circle cx="530" cy="350" r="4"/><circle cx="530" cy="380" r="4"/>
+    <circle cx="530" cy="410" r="4"/><circle cx="530" cy="440" r="4"/><circle cx="530" cy="470" r="4"/><circle cx="530" cy="500" r="6"/><circle cx="530" cy="530" r="6"/>
+  </g>
+
+  <!-- ===== CANCEL button ===== -->
+  <rect x="130" y="180" width="80" height="40" rx="6" fill="#e9f6ee" stroke="#2e9d57" stroke-width="2"/>
+  <circle cx="170" cy="200" r="11" fill="#2e9d57"/>
+  <text x="170" y="172" font-size="13" font-weight="700" fill="#1d2633" text-anchor="middle">CANCEL button</text>
+  <text x="250" y="194" font-size="11" fill="#4a5566" text-anchor="middle">to D32</text>
+
+  <!-- ===== resistor + LED ===== -->
+  <rect x="235" y="280" width="50" height="20" rx="4" fill="#f3e2c3" stroke="#8a6d3b" stroke-width="2"/>
+  <text x="260" y="276" font-size="12" font-weight="700" fill="#1d2633" text-anchor="middle">220 Ω</text>
+  <polygon points="190,276 190,304 160,290" fill="#ff6b6b" stroke="#a83232" stroke-width="2"/>
+  <line x1="157" y1="276" x2="157" y2="304" stroke="#a83232" stroke-width="3"/>
+  <line x1="150" y1="290" x2="157" y2="290" stroke="#1d2633" stroke-width="4"/>
+  <text x="174" y="266" font-size="13" font-weight="700" fill="#1d2633" text-anchor="middle">LED</text>
+  <text x="200" y="322" font-size="11" fill="#4a5566" text-anchor="middle">long leg (+)</text>
+  <text x="118" y="322" font-size="11" fill="#4a5566" text-anchor="middle">short leg (−)</text>
+
+  <!-- ===== buzzer ===== -->
+  <circle cx="170" cy="380" r="30" fill="#2b2b2b"/>
+  <circle cx="170" cy="380" r="6" fill="#555"/>
+  <text x="170" y="338" font-size="13" font-weight="700" fill="#1d2633" text-anchor="middle">Buzzer</text>
+  <text x="212" y="374" font-size="14" font-weight="700" fill="#e8890c">+</text>
+  <text x="122" y="374" font-size="14" font-weight="700" fill="#1d2633">−</text>
+  <text x="250" y="374" font-size="11" fill="#4a5566" text-anchor="middle">to D25</text>
+
+  <!-- ===== SOS button ===== -->
+  <rect x="130" y="450" width="80" height="40" rx="6" fill="#fbeaea" stroke="#c0392b" stroke-width="2"/>
+  <circle cx="170" cy="470" r="11" fill="#c0392b"/>
+  <text x="170" y="442" font-size="13" font-weight="700" fill="#1d2633" text-anchor="middle">SOS button</text>
+  <text x="250" y="464" font-size="11" fill="#4a5566" text-anchor="middle">to D13</text>
+
+  <!-- ===== MPU6050 (GY-521), drawn with its pin row on the left ===== -->
+  <rect x="680" y="280" width="170" height="180" rx="8" fill="#2b62b8"/>
+  <rect x="745" y="340" width="44" height="44" rx="3" fill="#111"/>
+  <text x="767" y="400" font-size="11" fill="#e3ecfb" text-anchor="middle">chip side up</text>
+  <text x="765" y="302" font-size="15" font-weight="700" fill="#ffffff" text-anchor="middle">MPU6050</text>
+  <text x="765" y="318" font-size="11" fill="#e3ecfb" text-anchor="middle">(GY-521 board)</text>
+  <g font-size="12" fill="#ffffff">
+    <text x="692" y="304">INT</text>
+    <text x="692" y="424" font-weight="700">GND</text>
+    <text x="692" y="444" font-weight="700">VCC</text>
+  </g>
+  <g font-size="12" fill="#e3ecfb">
+    <text x="692" y="324">AD0</text><text x="692" y="344">XCL</text><text x="692" y="364">XDA</text>
+  </g>
+  <g font-size="12" fill="#ffffff" font-weight="700">
+    <text x="692" y="384">SDA</text><text x="692" y="404">SCL</text>
+  </g>
+  <g fill="#c9a227">
+    <circle cx="680" cy="300" r="4"/><circle cx="680" cy="320" r="4"/><circle cx="680" cy="340" r="4"/><circle cx="680" cy="360" r="4"/>
+    <circle cx="680" cy="380" r="6"/><circle cx="680" cy="400" r="6"/><circle cx="680" cy="420" r="6"/><circle cx="680" cy="440" r="6"/>
+  </g>
+  <text x="765" y="478" font-size="11" fill="#4a5566" text-anchor="middle">INT, AD0, XCL, XDA: leave empty</text>
+  <!-- wire labels -->
+  <g font-size="11" fill="#4a5566">
+    <text x="600" y="134">D22 → SCL</text>
+    <text x="580" y="224">D21 → SDA</text>
+    <text x="650" y="494">GND → GND</text>
+    <text x="650" y="550">3V3 → VCC</text>
+  </g>
+
+  <!-- ===== key ===== -->
+  <g font-size="13" fill="#1d2633">
+    <text x="30" y="640" font-weight="700">Connections (8 wires + parts)</text>
+    <text x="30" y="662">D22 → MPU SCL · D21 → MPU SDA · 3V3 → MPU VCC · GND → MPU GND</text>
+    <text x="30" y="682">D33 → 220 Ω → LED long leg; LED short leg → GND · D25 → buzzer + ; buzzer − → GND</text>
+    <text x="30" y="702">D32 → CANCEL button → GND · D13 → SOS button → GND · the small arc means the wires cross without touching</text>
+  </g>
+</svg>
