@@ -32,7 +32,7 @@ static uint32_t sos_down_ms = 0;
 static bool cancel_prev = true;
 
 // ASSUMPTION: 12 V present when the divided EXT_SENSE voltage is above ~1.5 V (~8.3 V on the rail).
-static bool extPowerPresent() { return analogReadMilliVolts(PIN_EXT_SENSE) > 1500; }
+static bool extPowerPresent() { return analogReadMilliVolts(PIN_EXT_SENSE) > 1500; }  // Wokwi: slide switch
 
 static double nowS() { return esp_timer_get_time() / 1e6; }
 
@@ -49,6 +49,23 @@ static long epochFromGps() {
   return days * 86400L + gps.time.hour() * 3600L + gps.time.minute() * 60L + gps.time.second();
 }
 
+#ifdef CS_WOKWI
+// ---- Wokwi simulation: MOCKED parts (Wokwi has no ADXL375, NEO-6M or 4G modem) ----
+// Serial commands: 'c' inject a 20 g frontal crash pulse, 'g' toggle mock GPS speed (40 km/h).
+// The modem is mocked: HTTP always "fails" so the SMS fallback path is visible; SMS "succeeds".
+static bool mock_gps = false;
+static int inject_n = 0;  // samples left in the injected pulse
+static bool sendHttp(const AlertMsg& m) {
+  static char json[768];
+  buildJson(m, json, sizeof json);
+  Serial.printf("[MOCK modem] HTTP POST %s -> no network (simulated failure)\n%s\n", CS_ALERT_URL, json);
+  return false;
+}
+static bool sendSms(const char* text) {
+  Serial.printf("[MOCK modem] SMS to %s: %s\n", CS_SMS_NUMBER, text);
+  return true;
+}
+#else
 static bool sendHttp(const AlertMsg& m) {
   static char json[768];
   if (buildJson(m, json, sizeof json) < 0) return false;
@@ -56,6 +73,7 @@ static bool sendHttp(const AlertMsg& m) {
 }
 
 static bool sendSms(const char* text) { return hw::modemSendSms(CS_SMS_NUMBER, text); }
+#endif
 
 static void handle(const Event& e) {
   switch (e.kind) {
@@ -93,9 +111,15 @@ void setup() {
   analogSetAttenuation(ADC_11db);
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_HZ);
   mpu_ok = hw::mpuBegin();
+#ifdef CS_WOKWI
+  hg_ok = false;  // MOCKED: no ADXL375 in Wokwi; the MPU6050 channel stands in
+  bool modem_ok = false;
+  Serial.println("WOKWI MOCK MODE: 'g' toggles GPS speed 40 km/h, 'c' injects a crash pulse");
+#else
   hg_ok = hw::adxlBegin();
   Serial2.begin(GPS_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
   bool modem_ok = hw::modemBegin();
+#endif
   Serial.printf("crash unit %s profile=%s mpu=%d adxl=%d modem=%d\n", CS_DEVICE_ID, PROFILES[CS_PROFILE].name,
                 mpu_ok, hg_ok, modem_ok);
   if (!mpu_ok) {
@@ -126,12 +150,30 @@ void loop() {
     Vec3 a, g;
     if (!hw::mpuRead(&a, &g)) return;
     Vec3 hg = hg_n ? Vec3{hg_sum.x / hg_n, hg_sum.y / hg_n, hg_sum.z / hg_n} : a;
+#ifdef CS_WOKWI
+    while (Serial.available()) {
+      const char c = Serial.read();
+      if (c == 'g') { mock_gps = !mock_gps; Serial.printf("mock GPS speed %s\n", mock_gps ? "40 km/h" : "off (no fix)"); }
+      if (c == 'c') { inject_n = 18; Serial.println("injecting 90 ms, 20 g frontal pulse (MOCK)"); }
+    }
+    if (inject_n > 0) {  // half-sine on top of the real MPU reading, also into the (mocked) high-g channel
+      const double pulse = -20.0 * std::sin(3.14159265 * (18 - inject_n + 0.5) / 18.0);
+      a.x += pulse;
+      hg = a;
+      if (a.x < -16.0) a.x = -16.0;  // the MPU6050 clips at 16 g
+      inject_n--;
+    }
+#endif
     hg_sum = {0, 0, 0};
     hg_n = 0;
     const bool fix = gps.location.isValid() && gps.location.age() < 5000;
     const bool spd = gps.speed.isValid() && gps.speed.age() < 3000;
-    Sample s{now_us / 1e6, a.x, a.y, a.z, g.x, g.y, g.z, hg.x, hg.y, hg.z,
-             spd ? gps.speed.kmph() : NAN,
+#ifdef CS_WOKWI
+    const double speed = mock_gps ? 40.0 : NAN;
+#else
+    const double speed = spd ? gps.speed.kmph() : NAN;
+#endif
+    Sample s{now_us / 1e6, a.x, a.y, a.z, g.x, g.y, g.z, hg.x, hg.y, hg.z, speed,
              fix ? gps.location.lat() : NAN, fix ? gps.location.lng() : NAN,
              fix ? gps.location.age() / 1000.0 : 0.0, extPowerPresent()};
     Event ev[4];

@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 900" width="1400" height="900" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <title>Crash detection unit - block and wiring schematic (designed, not built)</title>
+  <style>
+    .box { fill: #ffffff; stroke: #1d2633; stroke-width: 2; }
+    .mcu { fill: #eef3f8; stroke: #1d2633; stroke-width: 2.5; }
+    .t { fill: #1d2633; }
+    .h { font-weight: 700; font-size: 15px; }
+    .s { font-size: 11.5px; fill: #4a5566; }
+    .pin { font-size: 12px; fill: #1d2633; }
+    .pwr { stroke: #c0392b; stroke-width: 2.5; fill: none; }
+    .v5 { stroke: #d35400; stroke-width: 2.5; fill: none; }
+    .v33 { stroke: #8e44ad; stroke-width: 2; fill: none; }
+    .i2c { stroke: #1e8449; stroke-width: 2; fill: none; }
+    .uart { stroke: #1f618d; stroke-width: 2; fill: none; }
+    .sig { stroke: #566573; stroke-width: 2; fill: none; }
+    .dot { fill: #1d2633; }
+  </style>
+  <rect x="0" y="0" width="1400" height="900" fill="#fbfcfd"/>
+  <text x="30" y="40" class="t h" font-size="20">Crash detection unit: block and wiring schematic</text>
+  <text x="30" y="62" class="s">Designed, not built or tested. Pins from firmware/include/hw_pins.h. Values and checks in hardware/WIRING.md.</text>
+
+  <!-- ===================== POWER ===================== -->
+  <text x="30" y="105" class="t h">Power path</text>
+  <rect x="30" y="120" width="150" height="44" class="box"/><text x="42" y="140" class="t">Vehicle 12 V</text><text x="42" y="156" class="s">ignition-switched tap</text>
+  <rect x="30" y="190" width="150" height="36" class="box"/><text x="42" y="213" class="t">Fuse 2 A (blade)</text>
+  <rect x="30" y="252" width="150" height="36" class="box"/><text x="42" y="275" class="t">SS34 reverse diode</text>
+  <rect x="30" y="314" width="150" height="36" class="box"/><text x="42" y="337" class="t">SMBJ24A TVS to GND</text>
+  <rect x="30" y="376" width="150" height="44" class="box"/><text x="42" y="396" class="t">Buck 12 V to 5 V</text><text x="42" y="412" class="s">3 A (MP1584 / LM2596)</text>
+  <rect x="30" y="446" width="150" height="58" class="box"/><text x="42" y="466" class="t">Power-path + boost</text><text x="42" y="482" class="s">IP5306 class, charges cell,</text><text x="42" y="496" class="s">5 V out with no gap</text>
+  <rect x="30" y="530" width="150" height="44" class="box"/><text x="42" y="550" class="t">18650 Li-ion 1S</text><text x="42" y="566" class="s">protected, 2600 mAh</text>
+  <path class="pwr" d="M105 164 V190 M105 226 V252 M105 288 V314 M105 350 V376"/>
+  <path class="v5" d="M105 420 V446"/>
+  <path class="pwr" d="M105 504 V530"/>
+  <!-- 5 V rail -->
+  <path class="v5" d="M180 456 H450 M450 220 V870 H1110 V640"/>
+  <circle cx="450" cy="456" r="4" class="dot"/>
+  <text x="300" y="450" class="s" fill="#d35400">5 V rail</text>
+  <rect x="300" y="640" width="120" height="40" class="box"/><text x="312" y="658" class="t">1000 µF low-ESR</text><text x="312" y="673" class="s">modem bursts 2 A</text>
+  <path class="v5" d="M420 660 H450"/><circle cx="450" cy="660" r="4" class="dot"/>
+
+  <!-- sense dividers -->
+  <path class="pwr" d="M180 270 H215"/><circle cx="180" cy="270" r="0"/>
+  <rect x="215" y="250" width="160" height="40" class="box"/><text x="225" y="267" class="t">100k / 22k + 3V3 zener</text><text x="225" y="282" class="s">12 V sense (8.3 V threshold)</text>
+  <path class="sig" d="M375 270 H520 V300 H560"/>
+  <path class="pwr" d="M180 552 H200 V340 H215"/>
+  <rect x="215" y="320" width="160" height="40" class="box"/><text x="225" y="337" class="t">100k / 100k</text><text x="225" y="352" class="s">battery sense</text>
+  <path class="sig" d="M375 340 H530 V330 H560"/>
+
+  <!-- ===================== ESP32 ===================== -->
+  <rect x="560" y="180" width="260" height="460" rx="6" class="mcu"/>
+  <text x="600" y="400" class="t h" font-size="18">ESP32-WROOM-32</text>
+  <text x="625" y="420" class="s">DevKit V1, 3.3 V logic</text>
+  <text x="604" y="440" class="s">detector 200 Hz, outbox, UI</text>
+  <!-- left pins -->
+  <text x="568" y="224" class="pin">VIN</text>
+  <text x="568" y="254" class="pin">GND</text>
+  <text x="568" y="304" class="pin">34 EXT_SENSE</text>
+  <text x="568" y="334" class="pin">39 BATT_SENSE</text>
+  <text x="568" y="494" class="pin">25 BUZZER</text>
+  <text x="568" y="524" class="pin">33 LED</text>
+  <text x="568" y="564" class="pin">32 CANCEL</text>
+  <text x="568" y="604" class="pin">13 SOS</text>
+  <path class="v5" d="M450 220 H560"/><circle cx="450" cy="220" r="4" class="dot"/>
+  <path class="sig" d="M520 250 H560" stroke="#1d2633"/><text x="490" y="254" class="s">GND</text>
+  <!-- right pins -->
+  <text x="790" y="224" class="pin" text-anchor="end">3V3</text>
+  <text x="812" y="304" class="pin" text-anchor="end">21 SDA</text>
+  <text x="812" y="334" class="pin" text-anchor="end">22 SCL</text>
+  <text x="812" y="424" class="pin" text-anchor="end">16 RX2</text>
+  <text x="812" y="454" class="pin" text-anchor="end">17 TX2</text>
+  <text x="812" y="534" class="pin" text-anchor="end">26 RX1</text>
+  <text x="812" y="564" class="pin" text-anchor="end">27 TX1</text>
+  <text x="812" y="594" class="pin" text-anchor="end">4 PWRKEY</text>
+
+  <!-- 3V3 rail -->
+  <path class="v33" d="M820 220 H860 V130 H1340"/>
+  <text x="1240" y="122" class="s" fill="#8e44ad">3.3 V (ESP32 regulator)</text>
+  <!-- I2C bus -->
+  <path class="i2c" d="M820 300 H1340 M820 330 H1340"/>
+  <text x="870" y="294" class="s" fill="#1e8449">I2C SDA 400 kHz</text>
+  <text x="870" y="348" class="s" fill="#1e8449">I2C SCL</text>
+
+  <!-- MPU6050 -->
+  <rect x="915" y="160" width="200" height="90" class="box"/>
+  <text x="932" y="182" class="t h">MPU6050 (GY-521)</text>
+  <text x="932" y="200" class="s">±16 g accel, ±2000 deg/s gyro</text>
+  <text x="932" y="216" class="s">addr 0x68 (AD0 low)</text>
+  <text x="932" y="232" class="s">impact, tilt, stillness</text>
+  <path class="v33" d="M1005 130 V160"/><circle cx="1005" cy="130" r="4" class="dot"/>
+  <path class="i2c" d="M960 250 V300 M1050 250 V330"/><circle cx="960" cy="300" r="4" class="dot"/><circle cx="1050" cy="330" r="4" class="dot"/>
+  <!-- ADXL375 -->
+  <rect x="1140" y="160" width="190" height="90" class="box"/>
+  <text x="1152" y="182" class="t h">ADXL375 breakout</text>
+  <text x="1152" y="200" class="s">±200 g, 49 mg/LSB, 800 Hz</text>
+  <text x="1152" y="216" class="s">addr 0x53 (SDO low)</text>
+  <text x="1152" y="232" class="s">true peak when MPU clips</text>
+  <path class="v33" d="M1235 130 V160"/><circle cx="1235" cy="130" r="4" class="dot"/>
+  <path class="i2c" d="M1180 250 V300 M1280 250 V330"/><circle cx="1180" cy="300" r="4" class="dot"/><circle cx="1280" cy="330" r="4" class="dot"/>
+
+  <!-- GPS -->
+  <rect x="1000" y="395" width="210" height="80" class="box"/>
+  <text x="1012" y="417" class="t h">u-blox NEO-6M GPS</text>
+  <text x="1012" y="435" class="s">UART2 9600 baud, 3.3 V logic</text>
+  <text x="1012" y="451" class="s">location, speed, UTC time</text>
+  <text x="1012" y="467" class="s">VCC from 3.3 V rail</text>
+  <path class="uart" d="M820 420 H1000 M820 450 H1000"/>
+  <text x="880" y="414" class="s" fill="#1f618d">GPS TX to ESP RX</text>
+  <path class="sig" d="M1210 410 H1250 V390 M1240 380 L1250 390 L1260 380"/>
+  <text x="1266" y="392" class="s">patch antenna, sky view</text>
+
+  <!-- Modem -->
+  <rect x="1000" y="510" width="220" height="130" class="box"/>
+  <text x="1012" y="532" class="t h">4G LTE Cat-1 modem</text>
+  <text x="1012" y="550" class="s">A7670 / SIM7600 breakout, 5 V in</text>
+  <text x="1012" y="566" class="s">UART1 115200, AT commands</text>
+  <text x="1012" y="582" class="s">HTTP alert, SMS fallback</text>
+  <text x="1012" y="598" class="s">peak 2 A bursts</text>
+  <text x="1012" y="614" class="s">bare module UART is 1.8 V:</text>
+  <text x="1012" y="630" class="s">level shifter needed</text>
+  <path class="uart" d="M820 530 H1000 M820 560 H1000"/>
+  <path class="sig" d="M820 590 H1000"/>
+  <path class="sig" d="M1220 540 H1260 V520 M1250 510 L1260 520 L1270 510"/>
+  <text x="1276" y="522" class="s">LTE antenna (SMA)</text>
+  <text x="1120" y="862" class="s" fill="#d35400">5 V to modem</text>
+
+  <!-- ===================== UI ===================== -->
+  <text x="30" y="625" class="t h">Occupant interface</text>
+  <rect x="215" y="472" width="160" height="40" class="box"/><text x="225" y="489" class="t">NPN + 1k, buzzer 5 V</text><text x="225" y="504" class="s">2 Hz beep in cancel window</text>
+  <path class="sig" d="M375 490 H560"/>
+  <rect x="215" y="516" width="160" height="30" class="box"/><text x="225" y="536" class="t">Red LED + 330 Ω</text>
+  <path class="sig" d="M375 520 H560"/>
+  <rect x="215" y="550" width="160" height="30" class="box"/><text x="225" y="570" class="t">CANCEL button to GND</text>
+  <path class="sig" d="M375 560 H560"/>
+  <rect x="215" y="588" width="160" height="30" class="box"/><text x="225" y="608" class="t">SOS button (hold 2 s)</text>
+  <path class="sig" d="M375 600 H560"/>
+
+  <!-- legend -->
+  <g transform="translate(30 700)">
+    <text x="0" y="0" class="t h">Legend</text>
+    <path class="pwr" d="M0 20 H40"/><text x="50" y="24" class="s">12 V / battery</text>
+    <path class="v5" d="M0 42 H40"/><text x="50" y="46" class="s">5 V system rail</text>
+    <path class="v33" d="M0 64 H40"/><text x="50" y="68" class="s">3.3 V</text>
+    <path class="i2c" d="M180 20 H220"/><text x="230" y="24" class="s">I2C</text>
+    <path class="uart" d="M180 42 H220"/><text x="230" y="46" class="s">UART</text>
+    <path class="sig" d="M180 64 H220"/><text x="230" y="68" class="s">GPIO / analog</text>
+    <text x="440" y="100" class="s">All grounds common (not drawn). Dots mark joins; crossing lines without a dot are not connected.</text>
+    <text x="440" y="118" class="s">On a 12 V cut, the power-path board keeps 5 V up from the cell; GPIO34 drops and the alert carries the power_cut flag.</text>
+  </g>
+</svg>

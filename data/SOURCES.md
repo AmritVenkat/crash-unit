@@ -48,6 +48,13 @@ We compared OSM coordinates with Wikipedia's coordinates for the same institutio
 
 Saveetha Medical College has no coordinates on Wikipedia, so it was not checked. All four checked points are within the hospital campus. Small hospitals were **not** spot-checked.
 
-## Validation datasets
+## Validation dataset: Boubezoul et al. 2019 (powered two-wheeler falls)
 
-See `docs/RESULTS.md` for which datasets were used and why.
+- **Citation:** A. Boubezoul, F. Dufour, S. Bouaziz, B. Larnaudie, S. Espié. "Dataset on powered two wheelers fall and
+  critical events detection". *Data in Brief* 25 (2019) 103828. doi:10.1016/j.dib.2019.103828. PMCID PMC6660605.
+- **Licence:** CC BY (Europe PMC metadata).
+- **Downloaded:** 2026-12-19 from the Elsevier supplementary-file CDN. The PubMed Central page blocked automated download with a CAPTCHA.
+  - `https://ars.els-cdn.com/content/image/1-s2.0-S2352340919301799-mmc2.zip` (7 extreme-manoeuvre runs)
+  - `https://ars.els-cdn.com/content/image/1-s2.0-S2352340919301799-mmc3.zip` (4 fall runs + ReadMe)
+- **Where it goes:** unzip both into `data/datasets/boubezoul/`. The folder is git-ignored, so the data is not redistributed here.
+- **How it is used:** `sim/datasets/boubezoul.py`. Results and caveats are in `docs/RESULTS.md`.
