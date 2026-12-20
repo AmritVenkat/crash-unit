@@ -1,0 +1,12 @@
+{
+ "profiles": {
+  "VEH-CHE-01": {
+   "name": "Example Relative",
+   "relation": "sister",
+   "phone": "+91 90000 00000",
+   "ntfy_topic": "crashguard-replace-with-a-long-random-name",
+   "blood_group": "O+",
+   "allergies": "none known"
+  }
+ }
+}

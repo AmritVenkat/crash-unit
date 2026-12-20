@@ -174,12 +174,12 @@ s.addNotes("The cabin diagram shows belts and the airbag state; the gauges are l
 
 // ---------------------------------------------------------------- 6. dispatch
 s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Solution" });
-s.addText("Each alert goes to the nearest ambulance that fits", { placeholder: "title" });
+s.addText("Each alert goes to the fastest ambulance that fits", { placeholder: "title" });
 const rules = [
-  ["Nearest by ETA", "Road-grid distance at the city's traffic speed, not straight-line distance"],
-  ["Right crew", "Severe or critical crashes get an ALS ambulance; if none is free, the nearest BLS goes and ALS is requested"],
-  ["Right hospital", "Trauma centre with a free bed for severe crashes; beds are tracked live"],
-  ["Never dropped", "No ambulance free: the alert queues and the first one to free up is sent"],
+  ["Fastest by road", "Road driving time (OSRM), not straight-line distance; offline it falls back and says so"],
+  ["Right crew", "RED, two-wheeler and rollover alerts get an ALS ambulance first; else the nearest BLS, ALS still requested"],
+  ["Right hospital", "Trauma centre with a free bed for severe crashes; OSM hospitals marked TRAUMA: UNVERIFIED"],
+  ["Dispatcher decides", "Change the ambulance or hospital, or close a false alarm, at any time; no free unit means a queue"],
 ];
 rules.forEach(([h, d], i) => {
   const col = i % 2, row = Math.floor(i / 2), x = 0.5 + col * 4.6, y = 1.25 + row * 1.6;
@@ -188,8 +188,29 @@ rules.forEach(([h, d], i) => {
   txt(s, h, { x: x + 0.85, y: y + 0.26, w: 3.35, h: 0.35, fontSize: 16, bold: true });
   txt(s, d, { x: x + 0.85, y: y + 0.65, w: 3.35, h: 0.7, fontSize: 12, color: MUTED });
 });
-SRC(s, "Checked by tests/test_twin.py: nearest-ALS choice, cancel, false alarm, SOS, queueing and a full run to closed (111 tests pass in total).");
+SRC(s, "Checked by tests/test_twin.py, test_dashboard.py and test_family.py: ALS choice, road ETA, override, false alarm, queueing (136 tests pass).");
 s.addNotes("These rules run in the digital twin today for 100 ambulances and 25 hospitals across five cities. A real deployment would use the 108 control room's live fleet and a verified hospital list.");
+
+// ---------------------------------------------------------------- 6b. family
+s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Solution" });
+s.addText("The family hears within seconds, and only once", { placeholder: "title" });
+const fam = [
+  [C.accent4, "Countdown ends", "Urgent phone push (ntfy): alarm sound, Google Maps link, live tracking link"],
+  [C.accent1, "Tracking page", "Severity, ambulance and ETA, hospital, a call button and a voice room. No controls, no medical details"],
+  [C.accent2, "False alarm", "Dispatcher closes it: one CANCELLED message with the same event id"],
+  [C.accent3, "Rider cancels", "CANCEL during the countdown: nothing is sent to anyone"],
+];
+fam.forEach(([col, h, d], i) => {
+  const x = 0.5 + i * 2.3;
+  card(s, x, 1.25, 2.1, 2.55, `family ${i + 1}`);
+  dot(s, x + 0.2, 1.45, 0.44, col, String(i + 1), `family ${i + 1} number`);
+  txt(s, h, { x: x + 0.2, y: 2.05, w: 1.75, h: 0.35, fontSize: 15, bold: true });
+  txt(s, d, { x: x + 0.2, y: 2.45, w: 1.75, h: 1.3, fontSize: 11.5, color: MUTED });
+});
+txt(s, "4G copies, SMS copies and retries never alert twice. Delivery runs in the background, so a slow network never delays the ambulance.",
+  { x: 0.5, y: 4.05, w: 9.0, h: 0.6, fontSize: 13 });
+SRC(s, "dashboard/notify.py, /track/<event_id>. Links carry a secret token; anyone with an ntfy.sh topic name can read it, so topics are long and random.");
+s.addNotes("Show it live if a phone is subscribed: simulate a crash on the vehicle with a profile, wait for the countdown, and the phone buzzes. Then mark it a false alarm and the CANCELLED message arrives.");
 
 // ---------------------------------------------------------------- 7. ML
 pres.addSection({ title: "Evidence" });
@@ -237,6 +258,29 @@ txt(s, "What went wrong: the first run caught 0 of 4 real falls (gyro drift with
   { x: 0.5, y: 3.55, w: 9.0, h: 0.9, fontSize: 13, color: C.accent3 });
 SRC(s, "Full tables and every failure case: docs/RESULTS.md (python sim/replay.py --suite all). Dataset: doi:10.1016/j.dib.2019.103828, CC BY.");
 s.addNotes("This is the only real-world data so far. Say the failure out loud: it builds trust.");
+
+// ---------------------------------------------------------------- 8b. phone recorder
+s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Evidence" });
+s.addText("Real Indian roads, recorded with a phone today", { placeholder: "title" });
+const rec = [
+  ["Record", "A passenger taps Pothole, Speed breaker, Hard braking or Normal riding at /record. Works without signal"],
+  ["Align", "Gravity rotated onto the vertical axis, resampled to 100 Hz, cut to the model's 2 s window"],
+  ["Score", "eval_real.py: false-alarm rate per event type for ML and the fixed threshold, with 95% intervals"],
+];
+rec.forEach(([h, d], i) => {
+  const y = 1.2 + i * 1.12;
+  card(s, 0.5, y, 5.4, 0.98, `recorder ${i + 1}`);
+  dot(s, 0.7, y + 0.27, 0.44, C.accent1, String(i + 1), `recorder ${i + 1} number`);
+  txt(s, h, { x: 1.35, y: y + 0.12, w: 4.4, h: 0.32, fontSize: 15, bold: true });
+  txt(s, d, { x: 1.35, y: y + 0.46, w: 4.4, h: 0.5, fontSize: 11.5, color: MUTED });
+});
+card(s, 6.2, 1.2, 3.3, 3.2, "target");
+txt(s, "100+", { x: 6.45, y: 1.4, w: 2.9, h: 0.8, fontSize: 40, bold: true, color: C.accent2, fontFace: MONO });
+txt(s, "recordings per event type before we quote a number. Zero false alarms in 30 still means up to 11%.",
+  { x: 6.45, y: 2.25, w: 2.85, h: 1.0, fontSize: 12.5, color: MUTED });
+txt(s, "Never a staged crash: crash labels are refused.", { x: 6.45, y: 3.45, w: 2.85, h: 0.8, fontSize: 12.5, color: C.accent3 });
+SRC(s, "Limits: a phone is not the chassis unit, and this measures false alarms only. dashboard/recordings.py, sim/ml/eval_real.py.");
+s.addNotes("This answers the strongest criticism, that the model has only seen simulated data. It costs nothing but a phone and a ride; we will report the result with its error bars.");
 
 // ---------------------------------------------------------------- 9. digital twin
 s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Evidence" });
@@ -296,6 +340,43 @@ txt(s, [
 SRC(s, "Sihvola et al. 2009 (ETRR); Traficom 2026 eCall study; RAC Foundation 2025. Links in docs/IDEA_SUBMISSION.md.");
 s.addNotes("Pre-empt the obvious question. We do not claim lives saved; we claim the dispatcher learns sooner and sends a better-matched crew, and we say how a pilot would measure that.");
 
+// ---------------------------------------------------------------- 11b. weaknesses
+s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Build" });
+s.addText("Six known weaknesses, and where each one stands", { placeholder: "title" });
+const st = (t, col) => ({ text: t, options: { bold: true, color: col } });
+s.addTable([
+  [head("Weakness"), head("Status"), head("Answer")],
+  ["No real-world sensor data", st("Tool built", C.accent3), "Phone recorder and real false-alarm report"],
+  ["Power cut on impact", st("In design", C.accent3), "18650 cell + power-path board, power_cut flag; bench test next"],
+  ["One-size-fits-all physics", st("In code", C.accent2), "Bike 3.5 g + fall-then-still; car 4.0 g; truck 3.0 g, 40° roll"],
+  ["Simple dispatch", st("Fixed", C.accent2), "Road ETA, ALS first, trauma and beds, dispatcher override"],
+  ["No physical proof", st("Ready", C.accent3), "Live ESP32 already drives the control room; one-day bench plan"],
+  ["Too costly for bikes", st("Plan", C.accent4), "₹860 Lite unit and partners who pay"],
+], { x: 0.5, y: 1.15, w: 9.0, colW: [2.7, 1.3, 5.0], fontSize: 12, color: FG, fontFace: THEME.bodyFontFace,
+  border: { type: "solid", color: "2A3850", pt: 0.75 }, fill: { color: BG }, rowH: 0.45, valign: "middle", objectName: "weakness table" });
+SRC(s, "Details and test plans: docs/BOTTLENECKS.md.");
+s.addNotes("Raise the criticism before the judges do. Two are fixed in software, two were already in the design, two need hardware or partners.");
+
+// ---------------------------------------------------------------- 11c. lite unit
+s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Build" });
+s.addText("A ₹860 Lite unit makes it affordable for commuter bikes", { placeholder: "title" });
+s.addChart(pres.charts.BAR, [{ name: "Parts cost (₹)", labels: ["Full unit", "Cost-down", "Lite (planned)"], values: [6400, 4100, 860] }], {
+  x: 0.5, y: 1.15, w: 5.0, h: 3.5, barDir: "bar", objectName: "price chart",
+  showTitle: true, title: "Parts cost per unit (₹, retail estimate)", titleFontSize: 13, titleColor: HEX.lt1, titleFontFace: "+mn-lt",
+  chartColors: [HEX.accent1], showValue: true, dataLabelPosition: "outEnd", dataLabelColor: HEX.lt1, dataLabelFontSize: 12,
+  dataLabelFontFace: "+mn-lt", dataLabelFormatCode: "#,##0", catAxisLabelColor: HEX.lt2, catAxisLabelFontSize: 12, catAxisLabelFontFace: "+mn-lt",
+  valAxisHidden: true, valGridLine: { style: "none" }, catGridLine: { style: "none" }, showLegend: false, catAxisOrientation: "maxMin",
+});
+txt(s, "How Lite gets there", { x: 5.9, y: 1.2, w: 3.6, h: 0.35, fontSize: 16, bold: true });
+txt(s, [
+  { text: "ESP32-C3 + MPU6050, small backup cell", options: { bullet: true, breakLine: true } },
+  { text: "GPS, 4G and SMS from the rider's phone over Bluetooth", options: { bullet: true, breakLine: true } },
+  { text: "Needs a companion app (not built); only the buzzer works if the phone is dead", options: { bullet: true } },
+], { x: 5.9, y: 1.65, w: 3.6, h: 1.9, fontSize: 12.5, paraSpaceAfter: 6 });
+txt(s, "Who pays: insurers, delivery fleets, AIS-140 trackers and factory fitment", { x: 5.9, y: 3.7, w: 3.6, h: 0.8, fontSize: 12.5, color: C.accent2 });
+SRC(s, "Single-unit retail estimates, not quotes: hardware/BOM.md and docs/BOTTLENECKS.md.");
+s.addNotes("The full unit suits fleets. For a commuter bike the price has to come down and someone else should pay; Lite moves the radio to the phone the rider already owns.");
+
 // ---------------------------------------------------------------- 12. go to market
 s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Build" });
 s.addText("Fleets first, through devices they already must fit", { placeholder: "title" });
@@ -315,9 +396,9 @@ pres.addSection({ title: "Next" });
 s = pres.addSlide({ masterName: "TITLE", sectionTitle: "Next" });
 s.addText("Next: one pilot", { placeholder: "title" });
 s.addText("Build five units and run a four-week pilot on NH48", { placeholder: "body" });
-[["Bench and drop tests", "Check the power switchover and the modem's peak current"],
- ["Pilot", "2 fleet trucks and 3 two-wheelers, logging false alarms to retune thresholds and retrain on real data"],
- ["Real dispatch data", "Replace the simulated fleet and hospital list with a verified 108 or state feed"]].forEach(([h, d], i) => {
+[["Real road data now", "100+ phone recordings per event type; publish the real false-alarm rate"],
+ ["Bench and drop tests", "Starter unit: drop, tilt, cancel, pendulum; 20 power-cut pulls on the full unit"],
+ ["Pilot", "2 fleet trucks and 3 two-wheelers for four weeks, with family alerts on"]].forEach(([h, d], i) => {
   const y = 1.05 + i * 1.2;
   card(s, 5.3, y, 4.2, 1.05, `next ${i + 1}`);
   dot(s, 5.5, y + 0.3, 0.44, C.accent1, String(i + 1), `next ${i + 1} number`);

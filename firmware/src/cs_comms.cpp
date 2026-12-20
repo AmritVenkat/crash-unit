@@ -110,6 +110,8 @@ int buildJson(const AlertMsg& m, char* out, size_t cap) {
     std::snprintf(lat, sizeof lat, "%.6f", m.d.lat);
     std::snprintf(lon, sizeof lon, "%.6f", m.d.lon);
   }
+  // gps_fix=false tells the dispatcher the location is missing or stale and the speed gate failed open
+  const bool gps_fix = !std::isnan(m.d.lat) && !(m.d.flags & (1u << 6));  // bit 6 = "no_fix" in FLAG_NAMES
   if (std::isnan(m.d.fix_age_s)) std::snprintf(age, sizeof age, "null");
   else std::snprintf(age, sizeof age, "%.1f", m.d.fix_age_s);
   if (std::isnan(m.d.speed_before_kmh)) std::snprintf(spd, sizeof spd, "null");
@@ -117,12 +119,12 @@ int buildJson(const AlertMsg& m, char* out, size_t cap) {
   int n = std::snprintf(
       out, cap,
       "{\"v\":1,\"event_id\":\"%s\",\"device_id\":\"%s\",\"ts_utc\":\"%s\",\"epoch\":%ld,\"trigger\":\"%s\","
-      "\"vehicle_type\":\"%s\",\"lat\":%s,\"lon\":%s,\"fix_age_s\":%s,\"severity\":\"%s\","
+      "\"vehicle_type\":\"%s\",\"lat\":%s,\"lon\":%s,\"fix_age_s\":%s,\"gps_fix\":%s,\"severity\":\"%s\","
       "\"severity_note\":\"heuristic; not validated for two-wheelers\",\"delta_v_kmh\":%.1f,\"peak_g\":%.1f,"
       "\"direction\":\"%c\",\"impacts\":%d,\"rollover\":%s,\"flags\":[%s],\"speed_before_kmh\":%s,"
       "\"channel\":\"http\"}",
       m.event_id, m.device_id, ts, m.epoch, m.d.manual_trigger ? "manual" : "auto", PROFILES[m.profile].name, lat,
-      lon, age, severityName(m.severity), m.d.delta_v_kmh, m.d.peak_g, m.d.direction, m.d.impacts,
+      lon, age, gps_fix ? "true" : "false", severityName(m.severity), m.d.delta_v_kmh, m.d.peak_g, m.d.direction, m.d.impacts,
       m.d.rollover ? "true" : "false", flags, spd);
   return (n < 0 || (size_t)n >= cap) ? -1 : n;
 }

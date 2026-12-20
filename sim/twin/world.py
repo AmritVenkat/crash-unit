@@ -251,7 +251,7 @@ class World:
         loc = {"lat": gf.get("lat") if trusted else gf.get("last_known_lat", unit.lat),
                "lon": gf.get("lon") if trusted else gf.get("last_known_lon", unit.lon),
                "heading_deg": gf.get("heading_deg"), "speed_kmh": gf.get("speed_kmh"), "fix": gf.get("fix"),
-               "trusted": trusted, "source": gps["source"],
+               "trusted": trusted, "gps_fix": trusted, "source": gps["source"],
                "note": "live fix" if trusted else f"no fix (tunnel): last known position, {gf.get('last_fix_age_s')} s old"}
         iid = f"INC-{next(self._ids):05d}"
         imu_src = window.get("source", source)
@@ -261,7 +261,8 @@ class World:
             "event_class": res["event"], "model": res["model"], "p_crash": res["p_crash"], "top_probs": res["top_probs"],
             "severity_score": round(sev, 1), "severity_class": sev_class, "direction": res["direction"],
             "features": res["features"], "inference_ms": res["inference_ms"],
-            "truth_label": truth, "airbag": airbag, "location": loc,
+            "truth_label": truth, "airbag": airbag, "location": loc, "gps_fix": trusted,
+            "delta_v_kmh": round(float(res["features"]["delta_v_kmh"]), 1), "peak_g": round(float(peak), 1),
             "occupants": unit.seats.occupants, "belts_frac": unit.seats.belts_frac,
             "imu": {"fs": window.get("fs", 100), "source": imu_src,
                     "accel_g": np.round(np.asarray(window["accel_g"], float), 2).tolist(),
@@ -386,18 +387,27 @@ class World:
         def eta(a):
             return g.manhattan_km(g.nearest_node(a["lat"], a["lon"]), scene) / speed * 60
         a = min(cand, key=eta)
-        eta_min = round(eta(a), 1)
-        hosp, hnote = self._choose_hospital(inc, scene)
+        self._send_ambulance(inc, a, "dispatched by ETA", note)
+
+    def _send_ambulance(self, inc, a, how, note=None, hosp=None):
+        city = inc["city"]
+        g = self.grids[city]
+        scene = g.nearest_node(inc["location"]["lat"], inc["location"]["lon"])
+        eta_min = round(g.manhattan_km(g.nearest_node(a["lat"], a["lon"]), scene) / self._amb_speed(city) * 60, 1)
+        hnote = None
+        if hosp is None:
+            hosp, hnote = self._choose_hospital(inc, scene)
         path = g.path(g.nearest_node(a["lat"], a["lon"]), scene)
         path.append((inc["location"]["lat"], inc["location"]["lon"]))
         a.update(status="dispatched", incident=inc["id"], leg="to_scene", eta_min=eta_min, returning=False,
                  _mover=Mover(path), _until=self.clock() + MOBILISE_S, _dirty=True)
-        self.stats["dispatched"] += 1
-        self.stats["dispatch_latency_s"].append(round(self.clock() - inc["_t0"], 1))
-        self.stats["eta_min"].append(eta_min)
+        if not inc.get("ambulance_id"):      # first dispatch only: a reassignment is not a new dispatch
+            self.stats["dispatched"] += 1
+            self.stats["dispatch_latency_s"].append(round(self.clock() - inc["_t0"], 1))
+            self.stats["eta_min"].append(eta_min)
         notes = [n for n in (note, hnote) if n]
         self._set_status(inc, "dispatched",
-                         f"{a['id']} ({a['type']}) dispatched by ETA: {eta_min} min real-time "
+                         f"{a['id']} ({a['type']}) {how}: {eta_min} min real-time "
                          f"({self.grids[city].manhattan_km(g.nearest_node(a['lat'], a['lon']), scene):.1f} km); "
                          f"hospital {hosp['name']} ({'trauma' if hosp['trauma'] else 'general'}, "
                          f"{hosp['beds_free']} beds free)" + (f". {'; '.join(notes)}" if notes else ""),
@@ -463,6 +473,67 @@ class World:
         self.emit({"type": "ambulance_moved", "moves": [self._amb_move(a)], "changed": [self.amb_public(a)]})
         self._set_status(inc, "to_hospital", f"{a['id']} transporting to {h['name']}, ETA {eta} min real-time"
                          + (f" ({note})" if note else ""), hospital_id=h["id"], hospital_name=h["name"])
+
+    # ------------------------------------------------------------------ dispatcher actions
+    def false_alarm(self, iid: str, by: str) -> bool:
+        """Dispatcher closes an open incident as a false alarm: the ambulance (if any) goes back to base."""
+        inc = self.incidents.get(iid)
+        if not inc or inc["status"] in ("closed", "false_alarm"):
+            return False
+        if inc["status"] == "cancel_window":
+            return self.cancel(iid, by)
+        a = self.ambulances.get(inc["ambulance_id"]) if inc.get("ambulance_id") else None
+        if a and a["incident"] == iid:
+            self._send_home(a)
+        self.stats["false_alarms"] += 1
+        self._set_status(inc, "false_alarm", f"Marked FALSE ALARM by {by}"
+                         + (f": {a['id']} released, back to base" if a else ": no ambulance was assigned"),
+                         waiting=False)
+        self._finish_unit(inc, 3.0)
+        return True
+
+    def reassign(self, iid: str, by: str, ambulance_id: str | None = None, hospital_id: str | None = None) -> str | None:
+        """Dispatcher override. Returns None on success, else the reason it was refused."""
+        inc = self.incidents.get(iid)
+        if not inc:
+            return "unknown incident"
+        if inc["status"] in ("closed", "false_alarm", "cancel_window", "detected"):
+            return f"cannot reassign an incident in status {inc['status']}"
+        hosp = None
+        if hospital_id:
+            hosp = next((h for h in self.hospitals[inc["city"]] if h["id"] == hospital_id), None)
+            if hosp is None:
+                return f"hospital {hospital_id} is not in {inc['city']}"
+        new = None
+        if ambulance_id and ambulance_id != inc.get("ambulance_id"):
+            new = self.ambulances.get(ambulance_id)
+            if new is None or new["city"] != inc["city"]:
+                return f"ambulance {ambulance_id} is not in {inc['city']}"
+            if new["status"] != "available":
+                return f"{ambulance_id} is busy ({new['status']})"
+            if inc["status"] in ("on_scene", "to_hospital"):
+                return "the patient is already with an ambulance: change the hospital instead"
+        if new:
+            old = self.ambulances.get(inc["ambulance_id"]) if inc.get("ambulance_id") else None
+            if old and old["incident"] == iid:
+                self._send_home(old)
+            if hosp is None and inc.get("hospital_id"):
+                hosp = next((h for h in self.hospitals[inc["city"]] if h["id"] == inc["hospital_id"]), None)
+            self._send_ambulance(inc, new, f"reassigned by {by}" + (f" (replaces {old['id']})" if old else ""),
+                                 hosp=hosp)
+            return None
+        if hosp:
+            a = self.ambulances.get(inc["ambulance_id"]) if inc.get("ambulance_id") else None
+            text = f"Hospital changed to {hosp['name']} by {by}"
+            if a and inc["status"] == "to_hospital":
+                g = self.grids[inc["city"]]
+                node = g.nearest_node(a["lat"], a["lon"])
+                eta = round(g.manhattan_km(node, hosp["node"]) / self._amb_speed(inc["city"]) * 60, 1)
+                a.update(_mover=Mover(g.path(node, hosp["node"])), eta_min=eta, _dirty=True)
+                text += f": {a['id']} re-routed, ETA {eta} min real-time"
+            self._log(inc, "override", text, changes={"hospital_id": hosp["id"], "hospital_name": hosp["name"]})
+            return None
+        return "nothing to change: give a different ambulance_id or a hospital_id"
 
     # ------------------------------------------------------------------ simulated crashes
     def simulate_crash(self, city: str | None = None, unit_id: str | None = None, kind: str | None = None) -> dict | None:

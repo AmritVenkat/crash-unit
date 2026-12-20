@@ -18,8 +18,18 @@ class Hospital:
     source: str
     retrieved_on: str
 
+    @property
+    def trauma_label(self) -> str:
+        """Only a hospital someone has confirmed by hand (trauma_capable = yes in the CSV) is called a trauma centre.
+        OpenStreetMap tags and name hints are never treated as proof."""
+        if self.trauma_capable == "yes":
+            return "TRAUMA: VERIFIED"
+        if self.trauma_hint == "likely":
+            return "TRAUMA: UNVERIFIED (name hint only)"
+        return "TRAUMA: UNVERIFIED"
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        return asdict(self) | {"trauma_label": self.trauma_label}
 
 
 def haversine_km(lat1, lon1, lat2, lon2) -> float:

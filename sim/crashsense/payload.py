@@ -36,6 +36,7 @@ def build_payload(alert, device_id: str, epoch_s: int) -> dict:
         "lat": None if d["lat"] is None else round(d["lat"], 6),
         "lon": None if d["lon"] is None else round(d["lon"], 6),
         "fix_age_s": None if d["fix_age_s"] is None else round(d["fix_age_s"], 1),
+        "gps_fix": d["lat"] is not None and "no_fix" not in d["flags"],
         "severity": d["severity"],
         "severity_note": "heuristic; not validated for two-wheelers",
         "delta_v_kmh": round(d["delta_v_kmh"], 1),

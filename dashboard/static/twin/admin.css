@@ -227,3 +227,15 @@ code { font: 12px var(--mono); background: var(--bg-2); padding: 1px 5px; border
 }
 .focus.cw { grid-template-columns: auto 1fr; }
 .focus.cw .btn { grid-column: 2; justify-self: start; }
+
+/* raw crash metrics, GPS flag, dispatcher actions, family contact, ICE form */
+.d-raw { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.d-raw b { color: var(--text); font-weight: 600; }
+.gps-bad { color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 0 8px; font-weight: 600; }
+.act-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.act-grid label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.act-grid .select { width: 100%; }
+.act-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+.ice-form { margin: 12px 0; }
+.ice-form input.select { font: inherit; }

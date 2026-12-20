@@ -15,3 +15,9 @@ hardware/wokwi/build/
 ~$*
 .~lock.*
 .impeccable/
+
+# emergency-contact profiles hold personal data
+data/ice_profiles.json
+data/ice_profiles.tmp
+# real road recordings hold GPS positions
+data/real/

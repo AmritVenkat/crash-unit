@@ -59,7 +59,7 @@ Shared test vectors prove the two give the same events and the **byte-identical 
 ```bash
 python -m venv .venv && .venv/Scripts/activate      # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-pytest -q                                           # 90 tests
+pytest -q                                           # 136 tests
 uvicorn dashboard.app:app --port 8000               # admin: http://localhost:8000/admin (also / and /ambulance)
 python sim/watch.py                                 # live log in a second terminal
 python sim/demo_live.py                             # scripted SIMULATED crashes + dispatcher actions
@@ -68,6 +68,36 @@ python sim/replay.py --scenario car_red --post http://localhost:8000
 python sim/replay.py --scenario tw_fall --post http://localhost:8000 --channel sms --realtime
 python sim/replay.py --suite all                    # regenerates docs/RESULTS.md (needs the dataset for section A)
 ```
+
+**Family alerts, tracking page and dispatcher controls:**
+
+- **ICE profile per vehicle:** in `/admin`, open *Crash units*, pick a vehicle and fill in *Emergency contact*.
+  Profiles are saved to `data/ice_profiles.json` (git-ignored; see `data/ice_profiles.example.json`).
+- **Family push (ntfy):** when an alert leaves the cancel window, the contact's ntfy topic gets one urgent push
+  with a Google Maps link and a tracking link. A CANCEL during the countdown sends nothing. A dispatcher's
+  *Mark false alarm* sends one CANCELLED follow-up with the same event id. 4G and SMS copies never notify twice.
+  Delivery runs on a background thread, so it never delays dispatch.
+- **Tracking page:** `/track/<event_id>?k=<token>` is read-only and shows severity, ambulance, hospital, a map link, a
+  call button and a Jitsi voice room. Without the token it returns 404. Medical details stay in `/admin`.
+- **Dispatcher override:** in `/admin`, an open incident has *Dispatcher actions*: change the ambulance or hospital,
+  or mark it a false alarm. `/control` has *Mark false alarm* too.
+- **Honest labels:** OpenStreetMap hospitals show `TRAUMA: UNVERIFIED` until `trauma_capable` is set to `yes` in
+  `data/hospitals.csv` by hand. Alerts carry `gps_fix`. `/admin` shows Delta-V and peak g beside the severity.
+
+| setting | default | what it does |
+|---|---|---|
+| `CS_NTFY_SERVER` | `https://ntfy.sh` | ntfy server; self-host it for access control |
+| `CS_NTFY_TOKEN` | none | bearer token for a protected ntfy server |
+| `CS_PUBLIC_URL` | `http://localhost:8000` | base URL put in the family's tracking link |
+| `CS_TRACK_SECRET` | random per start | signs tracking links; set it or links stop working after a restart |
+| `CS_CONTROL_PHONE` | none | control-room number for the tracking page's call button |
+
+> **Privacy:** anyone who knows an ntfy.sh topic can read it. Use a long random topic name.
+> The dashboard has no login, so run it only on a trusted network.
+
+**Real road data and known weaknesses:** record potholes, speed breakers and braking with a phone at `/record`
+(passenger only), then run `python sim/ml/eval_real.py` for the real false-alarm rate. How each known weakness is
+answered: [docs/BOTTLENECKS.md](docs/BOTTLENECKS.md).
 
 **Firmware:**
 

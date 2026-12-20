@@ -19,11 +19,12 @@ HANDOVER_DWELL_S = 300     # simulated hand-over time at hospital (divided by SI
 GEOFENCE_KM = 0.2          # a GPS unit this close to the crash / hospital counts as arrived
 DEFAULT_SPEED_KMH = 40.0   # used when the route has no duration (straight-line fallback)
 GPS_STALE_S = 60
+ALS_INDEX = (0, 2)         # ASSUMPTION: Sriperumbudur and Vellore carry Advanced Life Support crews
 
 
 def new_fleet() -> list[dict]:
-    # ASSUMPTION: one demo ambulance per demo base. NOT a real 108 fleet.
-    return [{"id": f"AMB-{i + 1:02d}", "base": b["name"], "base_lat": b["lat"], "base_lon": b["lon"],
+    # ASSUMPTION: one demo ambulance per demo base, two of them ALS. NOT a real 108 fleet.
+    return [{"id": f"AMB-{i + 1:02d}", "type": "ALS" if i in ALS_INDEX else "BLS", "base": b["name"], "base_lat": b["lat"], "base_lon": b["lon"],
              "lat": b["lat"], "lon": b["lon"], "status": "available", "incident": None, "source": "sim",
              "offer": None, "leg": None, "eta_min": None, "returning": False, "last_fix": None,
              "path": None, "_cum": None, "_travelled": 0.0, "_speed": DEFAULT_SPEED_KMH, "_dwell_until": None,

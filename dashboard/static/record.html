@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>CrashGuard – road data recorder</title>
+  <style>
+    :root { --bg:#0f1319; --card:#171d26; --ink:#eef2f7; --muted:#9aa6b8; --line:#2a3342; --blue:#4c8dff; --amber:#f5b53d; --red:#f2555a; --green:#2fd195; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+    main { max-width:560px; margin:0 auto; padding:16px 14px 40px; }
+    h1 { font-size:18px; margin:0 0 4px; } .sub { color:var(--muted); font-size:14px; margin:0 0 14px; }
+    .warn { border:1px solid var(--amber); color:#ffe2a8; background:rgba(245,181,61,.1); border-radius:12px; padding:10px 12px; margin-bottom:12px; font-size:14px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+    label { display:block; font-size:13px; color:var(--muted); margin-bottom:8px; }
+    select { width:100%; margin-top:4px; padding:10px; border-radius:10px; border:1px solid var(--line); background:#0f1319; color:var(--ink); font:inherit; }
+    button { font:inherit; font-weight:600; border-radius:12px; border:1px solid var(--line); background:#222b38; color:var(--ink); padding:14px; min-height:52px; cursor:pointer; }
+    button:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+    button:disabled { opacity:.45; }
+    .primary { background:var(--blue); border-color:var(--blue); color:#fff; width:100%; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .grid button { min-height:72px; font-size:17px; }
+    .stat { display:flex; justify-content:space-between; font-size:14px; padding:3px 0; color:var(--muted); }
+    .stat b { color:var(--ink); }
+    .row { display:flex; gap:10px; } .row button { flex:1; }
+    #flash { position:fixed; inset:auto 12px 18px 12px; background:var(--green); color:#04140c; padding:12px; border-radius:12px; font-weight:700; text-align:center; display:none; }
+    .toggle { display:flex; align-items:center; gap:10px; font-size:15px; color:var(--ink); }
+    .toggle input { width:22px; height:22px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Road data recorder</h1>
+  <p class="sub">Records real potholes, speed breakers and braking with this phone's motion sensors, so the crash model can be tested on Indian roads.</p>
+  <div class="warn"><b>Passenger only.</b> The rider or driver must never touch this phone while moving. Never stage a crash. Drop tests: drop the phone onto a bed or cushion only.</div>
+
+  <section class="card" id="setup">
+    <label>Vehicle<select id="vehicle"><option value="two_wheeler">Two-wheeler</option><option value="car">Car</option><option value="auto_rickshaw">Auto-rickshaw</option><option value="bus">Bus</option><option value="truck">Truck</option></select></label>
+    <label>Where the phone is<select id="mount"><option value="handlebar_holder">Handlebar holder</option><option value="dashboard_holder">Dashboard holder</option><option value="tank_bag">Tank bag</option><option value="pocket">Pocket</option><option value="hand">In hand</option></select></label>
+    <button class="primary" id="start">Start sensors</button>
+    <p class="sub" id="why" style="margin:10px 0 0"></p>
+  </section>
+
+  <section class="card">
+    <div class="stat"><span>Sensor rate</span><b id="rate">–</b></div>
+    <div class="stat"><span>Speed (GPS)</span><b id="speed">–</b></div>
+    <div class="stat"><span>Saved on this phone</span><b id="queued">0</b></div>
+    <div class="stat"><span>Uploaded</span><b id="sent">0</b></div>
+  </section>
+
+  <section class="card">
+    <p class="sub" style="margin-top:0">Tap right after it happens. The last 4 seconds are kept.</p>
+    <div class="grid">
+      <button data-label="pothole" disabled>Pothole</button>
+      <button data-label="speed_breaker" disabled>Speed breaker</button>
+      <button data-label="hard_braking" disabled>Hard braking</button>
+      <button data-label="sharp_turn" disabled>Sharp turn</button>
+      <button data-label="normal_driving" disabled>Normal riding</button>
+      <button data-label="device_drop" disabled>Dropped (cushion)</button>
+    </div>
+    <p></p>
+    <label class="toggle"><input type="checkbox" id="auto"> Save a normal-riding sample every 20 s</label>
+  </section>
+
+  <section class="card">
+    <div class="row"><button id="upload">Upload to server</button><button id="download">Download file</button></div>
+    <p class="sub" id="upmsg" role="status" style="margin:10px 0 0">Works without signal: samples stay on the phone until you upload.</p>
+  </section>
+</main>
+<div id="flash" role="status" aria-live="assertive"></div>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const KEEP_MS = 4000, BUF_MS = 6000, STORE = "cg-recordings", SENT = "cg-sent";
+  const buf = [];              // [t_ms, ax, ay, az, gx, gy, gz]  (m/s^2 incl. gravity, deg/s)
+  let speedKmh = null, lat = null, lon = null, count = 0, rateT0 = 0, autoTimer = null, lastAuto = 0;
+
+  const queue = () => JSON.parse(localStorage.getItem(STORE) || "[]");
+  const setQueue = (q) => { try { localStorage.setItem(STORE, JSON.stringify(q)); return true; } catch { return false; } };
+  const sent = () => Number(localStorage.getItem(SENT) || 0);
+  function stats() { $("queued").textContent = queue().length; $("sent").textContent = sent(); }
+  stats();
+
+  function flash(text, bad) {
+    const f = $("flash"); f.textContent = text; f.style.background = bad ? "var(--red)" : "var(--green)";
+    f.style.display = "block"; clearTimeout(flash.t); flash.t = setTimeout(() => { f.style.display = "none"; }, 1400);
+    if (navigator.vibrate) navigator.vibrate(bad ? [80, 60, 80] : 60);
+  }
+
+  function onMotion(e) {
+    const a = e.accelerationIncludingGravity, r = e.rotationRate;
+    if (!a || a.x == null) return;
+    const t = performance.now();
+    buf.push([t, a.x, a.y, a.z, r ? r.beta || 0 : 0, r ? r.gamma || 0 : 0, r ? r.alpha || 0 : 0]);
+    while (buf.length && t - buf[0][0] > BUF_MS) buf.shift();
+    count++;
+    if (t - rateT0 > 1000) { $("rate").textContent = `${Math.round(count * 1000 / (t - rateT0))} Hz`; count = 0; rateT0 = t; }
+  }
+
+  function save(label) {
+    const now = performance.now();
+    const samples = buf.filter((s) => now - s[0] <= KEEP_MS).map((s) => s.map((v, i) => i === 0 ? Math.round(v) : Math.round(v * 1000) / 1000));
+    if (samples.length < 80) { flash("Not enough sensor data yet", true); return; }
+    const q = queue();
+    q.push({ id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label, samples,
+      speed_kmh: speedKmh, lat, lon, vehicle: $("vehicle").value, mount: $("mount").value, recorded_at: new Date().toISOString() });
+    if (!setQueue(q)) { flash("Phone storage full: upload or download first", true); return; }
+    stats();
+    flash(`Saved: ${label.replace(/_/g, " ")}`);
+  }
+
+  $("start").onclick = async () => {
+    try {
+      if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+        if (await DeviceMotionEvent.requestPermission() !== "granted") throw new Error("Motion permission was refused.");
+      }
+      if (!window.isSecureContext) throw new Error("This page must be opened over https:// (or on localhost) to read the motion sensors.");
+      window.addEventListener("devicemotion", onMotion);
+      setTimeout(() => { if (!buf.length) $("why").textContent = "No motion data: this browser or phone does not share its sensors with web pages."; }, 2000);
+      if (navigator.geolocation) navigator.geolocation.watchPosition((p) => {
+        lat = p.coords.latitude; lon = p.coords.longitude;
+        speedKmh = p.coords.speed == null ? null : Math.round(p.coords.speed * 3.6 * 10) / 10;
+        $("speed").textContent = speedKmh == null ? "no speed yet" : `${speedKmh} km/h`;
+      }, () => { $("speed").textContent = "GPS off"; }, { enableHighAccuracy: true, maximumAge: 2000 });
+      if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
+      document.querySelectorAll("[data-label]").forEach((b) => { b.disabled = false; });
+      $("start").disabled = true; $("start").textContent = "Sensors running";
+    } catch (e) { $("why").textContent = e.message || String(e); }
+  };
+  document.querySelectorAll("[data-label]").forEach((b) => b.addEventListener("click", () => save(b.dataset.label)));
+
+  $("auto").onchange = () => {
+    clearInterval(autoTimer);
+    if ($("auto").checked) autoTimer = setInterval(() => {
+      const t = performance.now();       // skip if a labelled event was just saved
+      if (buf.length && t - lastAuto > 15000) { lastAuto = t; save("normal_driving"); }
+    }, 20000);
+  };
+
+  $("upload").onclick = async () => {
+    const q = queue();
+    if (!q.length) { $("upmsg").textContent = "Nothing to upload."; return; }
+    $("upmsg").textContent = `Uploading ${q.length}…`;
+    let ok = 0, bad = 0;
+    for (let i = 0; i < q.length; i += 50) {
+      const part = q.slice(i, i + 50);
+      try {
+        const r = await fetch("/api/recordings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(part) });
+        if (!r.ok) throw new Error(`server said ${r.status}`);
+        const d = await r.json();
+        const done = new Set(d.saved.concat(d.rejected.map((x) => x.id)));
+        setQueue(queue().filter((x) => !done.has(x.id)));
+        ok += d.saved.length; bad += d.rejected.length;
+      } catch (e) { $("upmsg").textContent = `Upload stopped: ${e.message}. Samples are still on the phone.`; stats(); return; }
+    }
+    localStorage.setItem(SENT, String(sent() + ok));
+    stats();
+    $("upmsg").textContent = `Uploaded ${ok}.` + (bad ? ` ${bad} were too short or broken and were dropped.` : "");
+  };
+
+  $("download").onclick = () => {
+    const blob = new Blob([JSON.stringify(queue())], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `crashguard-road-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+})();
+</script>
+</body>
+</html>

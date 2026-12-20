@@ -8,6 +8,8 @@
   POST /api/simulate/crash     one simulated crash now ({city?, unit_id?, kind?})
   GET  /api/metrics            ML metrics (data/ml/metrics.json) + live operations metrics
   GET  /api/units              every crash unit with all sensor groups and source badges, plus ambulances
+  POST /api/twin/incidents/{id}/false_alarm   dispatcher closes an open incident as a false alarm
+  POST /api/twin/incidents/{id}/assign        dispatcher override: {ambulance_id?, hospital_id?}
   /admin  digital-twin control room          /unit  user (in-vehicle) view
 """
 from __future__ import annotations
@@ -44,10 +46,31 @@ def shared_scorer() -> Scorer:
 
 
 class Twin:
-    def __init__(self, world: World):
+    def __init__(self, world: World, notifier=None):
         self.world = world
+        self.notifier = notifier
         self.clients: dict[WebSocket, dict] = {}
         world.on(self._fanout)
+        if notifier is not None:
+            world.on(self._family)
+
+    def _family(self, ev: dict):
+        """Family push when an alert leaves the cancel window; CANCELLED if the dispatcher later marks it false."""
+        if ev.get("type") != "incident_updated":
+            return
+        status = (ev.get("changes") or {}).get("status")
+        if status not in ("alert", "false_alarm"):
+            return
+        inc = self.world.incidents.get(ev["id"])
+        if inc is None:
+            return
+        if status == "alert":
+            self.notifier.alert({"event_id": inc["id"], "vehicle_id": inc["unit_id"],
+                                 "severity": inc["severity_class"], "lat": inc["location"]["lat"],
+                                 "lon": inc["location"]["lon"], "gps_fix": inc.get("gps_fix"),
+                                 "vehicle_label": f"{inc['unit_id']} in {inc['city']}"})
+        else:
+            self.notifier.cancelled(inc["id"], inc["unit_id"])
 
     def _fanout(self, ev: dict):
         full_id = ev.get("id") if ev.get("type") == "unit_status" and "full" in ev else None
@@ -85,8 +108,8 @@ class Twin:
                 c["q"].put_nowait(snaps[uid])
 
 
-def attach(app: FastAPI, world: World | None = None) -> Twin:
-    twin = Twin(world or World(scorer=shared_scorer()))
+def attach(app: FastAPI, world: World | None = None, notifier=None) -> Twin:
+    twin = Twin(world or World(scorer=shared_scorer()), notifier)
     w = twin.world
 
     @app.websocket("/ws")
@@ -179,6 +202,25 @@ def attach(app: FastAPI, world: World | None = None) -> Twin:
         by = ((body or {}).get("by") or "operator").strip()[:40]
         if not w.cancel(iid, f"{by} (screen button, SIMULATED)"):
             raise HTTPException(409, "not in the cancel window")
+        return w.inc_public(w.incidents[iid], with_imu=False)
+
+    @app.post("/api/twin/incidents/{iid}/false_alarm")
+    async def twin_false_alarm(iid: str, body: dict | None = Body(None)):
+        by = ((body or {}).get("by") or "dispatcher").strip()[:40]
+        if iid not in w.incidents:
+            raise HTTPException(404, "unknown incident")
+        if not w.false_alarm(iid, by):
+            raise HTTPException(409, "incident is already closed")
+        return w.inc_public(w.incidents[iid], with_imu=False)
+
+    @app.post("/api/twin/incidents/{iid}/assign")
+    async def twin_assign(iid: str, body: dict = Body(...)):
+        by = (body.get("by") or "dispatcher").strip()[:40]
+        why = w.reassign(iid, by, body.get("ambulance_id") or None, body.get("hospital_id") or None)
+        if why == "unknown incident":
+            raise HTTPException(404, why)
+        if why:
+            raise HTTPException(409, why)
         return w.inc_public(w.incidents[iid], with_imu=False)
 
     @app.post("/api/twin/units/{uid}/cancel")

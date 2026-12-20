@@ -8,6 +8,8 @@ Run:  uvicorn dashboard.app:app --port 8000      (from the repo root)
   /             dispatcher view (map first);  /ambulance  read-only crew view (older)
   /api/stream   Server-Sent Events: log entries (default event) and fleet positions (event: fleet)
   /api/fleet    the original 5-unit demo fleet (the crew pages use it); /api/units is the twin's (see twin.py)
+  /track/<event_id>?k=<token>   read-only page for relatives (no controls); the token comes from the ntfy alert
+  /api/ice/<vehicle_id>         emergency-contact (ICE) profile per vehicle; family alerts go out over ntfy (notify.py)
 
 How an alert reaches an ambulance:
   1. A RED or YELLOW alert with a location arrives (HTTP or SMS).
@@ -42,6 +44,8 @@ if str(ROOT / "sim") not in sys.path:
 from crashsense.sms import decode_sms  # noqa: E402
 
 from . import fleet, routing  # noqa: E402
+from . import notify as notify_mod  # noqa: E402
+from .recordings import RecordingStore  # noqa: E402
 from . import twin as twin_mod  # noqa: E402
 from .hospitals import haversine_km, load_hospitals  # noqa: E402
 from .rules import recommend  # noqa: E402
@@ -49,13 +53,15 @@ from .rules import recommend  # noqa: E402
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
 DEFAULT_CSV = ROOT / "data" / "hospitals.csv"
 
-STATUSES = ["new", "acknowledged", "dispatched", "on_scene", "transporting", "at_hospital", "closed"]
+STATUSES = ["new", "acknowledged", "dispatched", "on_scene", "transporting", "at_hospital", "closed", "false_alarm"]
+DONE = ("closed", "false_alarm")
 UNIT_STATE = {"dispatched": "en route", "on_scene": "on scene", "transporting": "transporting",
               "at_hospital": "at hospital"}
 
 _COLOURS = {"alert": "\033[91m", "merge": "\033[95m", "duplicate": "\033[90m", "suggest": "\033[96m",
             "route": "\033[94m", "offer": "\033[33m", "assign": "\033[93m", "status": "\033[92m",
-            "unit": "\033[36m", "callback": "\033[93m", "note": "\033[97m", "reset": "\033[90m"}
+            "unit": "\033[36m", "callback": "\033[93m", "note": "\033[97m", "reset": "\033[90m",
+            "family": "\033[35m"}
 
 
 def _now():
@@ -72,8 +78,13 @@ def _short(base: str) -> str:
 
 def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo: bool | None = None,
                clock: Callable[[], float] = time.monotonic, background: bool = True,
-               twin_world=None) -> FastAPI:
+               twin_world=None, notifier: notify_mod.Notifier | None = None,
+               eta: Callable | None = None, recordings: RecordingStore | None = None) -> FastAPI:
     hospitals = load_hospitals(hospitals_csv)
+    notifier = notifier if notifier is not None else notify_mod.Notifier()
+    recordings = recordings if recordings is not None else RecordingStore()
+    if eta is None:  # road ETA only with the real router; tests and offline runs pass their own router
+        eta = routing.eta_minutes if router is routing.route else routing.straight_eta
     incidents: dict[str, dict] = {}
     log: list[dict] = []
     units = fleet.new_fleet()
@@ -130,9 +141,38 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         skip = set(inc.get("declined", [])) if inc else set()
         return [u for u in units if u["status"] == "available" and not u["offer"] and u["id"] not in skip]
 
-    def nearest_free(inc):
+    def needs_als(inc):
+        return inc.get("severity") == "RED" or inc.get("vehicle_type") == "two_wheeler" or bool(inc.get("rollover"))
+
+    def candidates(inc):
+        """Free units that fit: ALS for RED, two-wheeler and rollover alerts when one is free, else any free unit."""
         free = free_units(inc)
+        if needs_als(inc):
+            als = [u for u in free if u.get("type") == "ALS"]
+            if als:
+                return als, None
+            if free:
+                return free, "no ALS unit free: nearest BLS offered, ALS still needed"
+        return free, None
+
+    def nearest_free(inc):
+        """Cheap straight-line pick, for the dispatcher's 'suggested' hint on every page refresh."""
+        free, _ = candidates(inc)
         return min(free, key=lambda u: dist_km(u, inc)) if free and has_loc(inc) else None
+
+    def fastest_free(inc):
+        """The unit that reaches the crash first by road: the 4 nearest by straight line, ranked by one OSRM
+        table request. Returns (unit, eta_min, source, note)."""
+        free, note = candidates(inc)
+        if not free or not has_loc(inc):
+            return None, None, None, note
+        short = sorted(free, key=lambda u: dist_km(u, inc))[:4]
+        t = eta([(u["lat"], u["lon"]) for u in short], (inc["lat"], inc["lon"]))
+        ranked = [(m, u) for m, u in zip(t["minutes"], short) if m is not None]
+        if not ranked:
+            return short[0], None, "straight_line", note
+        m, u = min(ranked, key=lambda x: x[0])
+        return u, m, t["source"], note
 
     def describe(inc):
         where = "location unknown" if not has_loc(inc) else f"{inc['lat']:.5f}, {inc['lon']:.5f}"
@@ -152,7 +192,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     # ------------------------------------------------------------------ offers
     def offer(inc, now):
         eid = inc["event_id"]
-        u = nearest_free(inc)
+        u, eta_min, src, note = fastest_free(inc)
         if u is None:
             if not inc.get("waiting"):
                 inc["waiting"] = True
@@ -164,8 +204,12 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         u["offer"] = {"incident": eid, "created": now, "expires": now + fleet.OFFER_TIMEOUT_S}
         inc["offer_unit"] = u["id"]
         who = "simulated crew" if u["source"] == "sim" else "crew phone"
-        emit("offer", f"Notified {u['id']} ({_short(u['base'])}): nearest free unit, {dist_km(u, inc):.1f} km "
-             f"straight-line. Waiting for {who} to accept ({fleet.OFFER_TIMEOUT_S} s)", eid)
+        how = (f"fastest by road, about {eta_min:g} min" if src == "osrm" else
+               f"nearest, about {eta_min:g} min at {routing.FALLBACK_KMH:g} km/h straight-line" if eta_min is not None
+               else "nearest")
+        emit("offer", f"Notified {u['id']} {u.get('type', '')} ({_short(u['base'])}): {how}, "
+             f"{dist_km(u, inc):.1f} km straight-line." + (f" {note}." if note else "")
+             + f" Waiting for {who} to accept ({fleet.OFFER_TIMEOUT_S} s)", eid)
         push_fleet()
 
     def withdraw(u, why=None):
@@ -192,7 +236,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         inc.setdefault("declined", []).append(u["id"])
         withdraw(u)
         emit("offer", f"{u['id']} {reason}: notifying the next nearest unit", eid)
-        if inc["status"] != "closed" and not inc["unit"]:
+        if inc["status"] not in DONE and not inc["unit"]:
             offer(inc, now)
 
     # ------------------------------------------------------------------ dispatch and workflow
@@ -253,13 +297,16 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 route_unit(u, h["lat"], h["lon"], "to_hospital")
             elif status in ("on_scene", "at_hospital"):
                 fleet.clear_path(u)
-        if status == "closed":
+        if status in DONE:
+            inc["waiting"] = False
             for o in units:
                 if o["offer"] and o["offer"]["incident"] == eid:
-                    withdraw(o, "incident closed")
+                    withdraw(o, "incident closed" if status == "closed" else "marked false alarm")
             if u:
                 send_home(u, now)
                 emit("unit", f"{u['id']} free again" + (", driving back to base (simulated)" if u["returning"] else ""), eid)
+        if status == "false_alarm" and notifier.cancelled(eid, inc.get("device_id")):
+            emit("family", "CANCELLED follow-up queued to the emergency contact (ntfy)", eid)
         push_fleet()
 
     def on_arrive(u, now):
@@ -306,7 +353,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 moved = True
         if settings["auto_dispatch"]:
             for inc in incidents.values():
-                if inc.get("waiting") and not inc["unit"] and inc["status"] != "closed" and nearest_free(inc):
+                if inc.get("waiting") and not inc["unit"] and inc["status"] not in DONE and nearest_free(inc):
                     offer(inc, now)
         if moved:
             push_fleet()
@@ -327,6 +374,8 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
             for k, v in data.items():
                 if k != "channel":
                     inc[k] = v
+        flags = inc.get("flags") or []
+        inc["gps_fix"] = inc.get("lat") is not None and "no_fix" not in flags
         if not repeat:
             inc["channels"].append(channel)
         inc["received"].append({"channel": channel, "at": _now()})
@@ -357,6 +406,11 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 inc["route"] = router(pts)
                 inc["route"]["base"] = base
         if is_new:
+            # family push: queued on a background thread, so it never delays the dispatch below
+            if notifier.alert({"event_id": eid, "vehicle_id": inc.get("device_id"), "severity": inc.get("severity"),
+                               "lat": inc.get("lat"), "lon": inc.get("lon"), "gps_fix": inc["gps_fix"],
+                               "vehicle_label": f"{inc.get('device_id')} ({inc.get('vehicle_type')})"}):
+                emit("family", "Alert queued to the emergency contact (ntfy)", eid)
             if not settings["auto_dispatch"]:
                 emit("offer", "Auto-dispatch is off: dispatcher assigns a unit by hand", eid)
             elif inc.get("severity") == "GREEN":
@@ -369,7 +423,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
 
     def view(inc):
         out = dict(inc)
-        if not inc["unit"] and inc["status"] != "closed":
+        if not inc["unit"] and inc["status"] not in DONE:
             u = nearest_free(inc)
             out["suggested_unit"] = u["id"] if u else None
         return out
@@ -399,7 +453,8 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     app = FastAPI(title="Crash unit dashboard (demo)", lifespan=lifespan)
     app.state.tick = tick
     app.state.units = units
-    twin = twin_mod.attach(app, twin_world)
+    app.state.notifier = notifier
+    twin = twin_mod.attach(app, twin_world, notifier)
 
     @app.post("/api/incidents")
     async def post_incident(payload: dict):
@@ -446,8 +501,8 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         u = unit_by_id(body.get("unit_id"))
         if u is None:
             raise HTTPException(400, "unknown unit")
-        if inc["status"] == "closed":
-            raise HTTPException(409, "incident is closed")
+        if inc["status"] in DONE:
+            raise HTTPException(409, f"incident is {inc['status'].replace('_', ' ')}")
         mine = u["incident"] == eid or (u["offer"] and u["offer"]["incident"] == eid)
         if not mine and (u["status"] != "available" or u["offer"]):
             raise HTTPException(409, f"{u['id']} is busy ({u['status']})")
@@ -601,6 +656,106 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 "hospital_source": hospitals[0].source if hospitals else None,
                 "hospital_retrieved_on": hospitals[0].retrieved_on if hospitals else None,
                 "ambulance_bases": routing.AMBULANCE_BASES, "statuses": STATUSES}
+
+    # ---- emergency contacts (ICE), family links and the read-only tracking page
+    @app.get("/api/ice")
+    async def ice_list():
+        return notifier.ice.profiles
+
+    @app.get("/api/ice/{vid}")
+    async def ice_get(vid: str):
+        p = notifier.ice.get(vid)
+        if p is None:
+            raise HTTPException(404, "no profile for this vehicle")
+        return p
+
+    @app.put("/api/ice/{vid}")
+    async def ice_put(vid: str, body: dict = Body(...)):
+        try:
+            return notifier.ice.put(vid, body)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/ice/{vid}")
+    async def ice_delete(vid: str):
+        return {"deleted": notifier.ice.delete(vid)}
+
+    # ---- real road data from a phone (/record)
+    @app.post("/api/recordings")
+    async def add_recordings(body: list = Body(...)):
+        try:
+            return recordings.add(body)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/recordings/summary")
+    async def recordings_summary():
+        return recordings.summary()
+
+    @app.get("/record")
+    async def record_page():
+        return FileResponse(STATIC / "record.html")
+
+    @app.get("/api/notify/log")
+    async def notify_log():
+        return notifier.log[-100:]
+
+    def find_any(eid):
+        """(kind, incident) from the alert intake or the digital twin."""
+        if eid in incidents:
+            return "alert", incidents[eid]
+        inc = twin.world.incidents.get(eid)
+        return ("twin", inc) if inc else (None, None)
+
+    def contact_for(eid):
+        kind, inc = find_any(eid)
+        if inc is None:
+            raise HTTPException(404, "unknown incident")
+        if kind == "alert":
+            vid, lat, lon = inc.get("device_id"), inc.get("lat"), inc.get("lon")
+        else:
+            vid, lat, lon = inc["unit_id"], inc["location"]["lat"], inc["location"]["lon"]
+        ice = notifier.ice.get(vid)
+        return {"vehicle_id": vid, "ice": ice, "ice_tel": notify_mod.tel_url((ice or {}).get("phone")),
+                **notifier.links(eid, lat, lon), "notifications": notifier.status(eid)}
+
+    @app.get("/api/incidents/{eid}/contact")
+    async def incident_contact(eid: str):
+        """Dispatcher only: relative's details, call links and family-notification delivery state."""
+        return contact_for(eid)
+
+    def track_view(eid, k):
+        kind, inc = find_any(eid)
+        if inc is None or not notifier.token_ok(eid, k):
+            raise HTTPException(404, "unknown or expired link")
+        links = contact_for(eid)
+        if kind == "alert":
+            u = unit_by_id(inc["unit"]) if inc.get("unit") else None
+            h = hospital_of(inc)
+            out = {"severity": inc.get("severity"), "status": inc["status"], "created_at": inc.get("ts_utc"),
+                   "gps_fix": inc.get("gps_fix"), "ambulance": u and {"id": u["id"], "status": u["status"],
+                                                                      "eta_min": u.get("eta_min")},
+                   "hospital": h and {"name": h["name"], "trauma_label": h.get("trauma_label")}}
+        else:
+            a = twin.world.ambulances.get(inc["ambulance_id"]) if inc.get("ambulance_id") else None
+            hs = twin.world.hospitals[inc["city"]]
+            h = next((x for x in hs if x["id"] == inc.get("hospital_id")), None)
+            out = {"severity": inc["severity_class"], "status": inc["status"], "created_at": inc["created_at"],
+                   "gps_fix": inc.get("gps_fix"), "ambulance": a and {"id": a["id"], "status": a["status"],
+                                                                      "eta_min": a.get("eta_min")},
+                   "hospital": h and {"name": h["name"], "trauma_label": h.get("trauma_label")},
+                   "simulated": True}
+        return {"event_id": eid, **out, "maps_url": links["maps_url"], "jitsi_url": links["jitsi_url"],
+                "control_phone": links["control_phone"], "control_tel": links["control_tel"]}
+
+    @app.get("/api/track/{eid}")
+    async def track_api(eid: str, k: str | None = None):
+        return track_view(eid, k)
+
+    @app.get("/track/{eid}")
+    async def track_page(eid: str, k: str | None = None):
+        track_view(eid, k)
+        return FileResponse(STATIC / "track.html", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     @app.get("/")
     async def dispatcher():

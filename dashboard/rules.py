@@ -34,6 +34,8 @@ def recommend(inc: dict, hospitals) -> dict:
         notes.append("occupant pressed SOS")
     if "stale_fix" in flags:
         notes.append("GPS fix is old: location may be off")
+    if "no_fix" in flags or "speed_unknown" in flags or inc.get("lat") is None:
+        notes.append("GPS_FIX=false: no speed check was possible, so the speed gate failed open (higher false-alarm risk)")
     rec = {"hospital": None, "advisory_only": False, "resources": resources, "notes": notes}
 
     lat, lon = inc.get("lat"), inc.get("lon")

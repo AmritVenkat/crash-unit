@@ -8,7 +8,8 @@
   const SEV = { RED: "#e5484d", YELLOW: "#f2b01e", GREEN: "#3bb273" };
   const STEPS = ["new", "acknowledged", "dispatched", "on_scene", "transporting", "at_hospital", "closed"];
   const STEP_LABEL = { new: "New", acknowledged: "Acknowledged", dispatched: "Dispatched", on_scene: "On scene",
-    transporting: "Transporting", at_hospital: "At hospital", closed: "Closed" };
+    transporting: "Transporting", at_hospital: "At hospital", closed: "Closed", false_alarm: "False alarm" };
+  const DONE = (s) => s === "closed" || s === "false_alarm";
   const STEP_SHORT = { new: "New", acknowledged: "Ack", dispatched: "Sent", on_scene: "Scene",
     transporting: "Moving", at_hospital: "Hospital", closed: "Closed" };
   const NEXT = { new: ["acknowledged", "Acknowledge"], dispatched: ["on_scene", "Mark on scene"],
@@ -67,7 +68,7 @@
   function drawIncidents() {
     incLayer.clearLayers();
     for (const i of incidents) {
-      if (i.lat == null || i.status === "closed") continue;
+      if (i.lat == null || DONE(i.status)) continue;
       const sel = i.event_id === selected;
       L.circleMarker([i.lat, i.lon], { radius: sel ? 12 : 9, color: sel ? "#ffffff" : "#10161f", weight: sel ? 3 : 2,
         fillColor: SEV[i.severity], fillOpacity: 1 })
@@ -147,7 +148,7 @@
   const refreshSoon = () => { clearTimeout(pending); pending = setTimeout(refresh, 150); };
 
   function renderCounts() {
-    const open = incidents.filter((i) => i.status !== "closed");
+    const open = incidents.filter((i) => !DONE(i.status));
     $("c-open").textContent = open.length;
     for (const s of ["RED", "YELLOW", "GREEN"]) $(`c-${s.toLowerCase()}`).textContent = open.filter((i) => i.severity === s).length;
   }
@@ -180,7 +181,7 @@
         rowOf.set(i.event_id, tr);
         if (!firstLoad) tr.classList.add("fresh");
       }
-      tr.classList.toggle("closed", i.status === "closed");
+      tr.classList.toggle("closed", DONE(i.status));
       tr.setAttribute("aria-selected", String(i.event_id === selected));
       const c = tr.children;
       c[0].textContent = clock(i.first_seen);
@@ -236,7 +237,7 @@
       return o;
     }));
     sel.value = keep || inc.unit || inc.offer_unit || inc.suggested_unit || (opts[0] && opts[0].id) || "";
-    const closed = inc.status === "closed";
+    const closed = DONE(inc.status);
     sel.disabled = closed || !opts.length;
     $("d-assign").disabled = closed || !opts.length;
     $("d-assign").textContent = inc.unit ? "Re-assign" : "Dispatch now";
@@ -244,6 +245,7 @@
     $("d-next").hidden = !nx;
     if (nx) $("d-next").textContent = nx[1];
     $("d-close").hidden = closed || inc.status === "at_hospital";
+    $("d-false").hidden = closed;
     $("d-call").disabled = closed;
 
     const rec = inc.recommendation || {};
@@ -254,7 +256,7 @@
         : inc.offer_unit ? `${inc.offer_unit} offered, waiting for crew` : inc.waiting ? "all units busy: waiting" : "none yet"],
       ["Declined by", (inc.declined || []).join(", ")],
       ["Hospital", h ? `${h.name} (${h.straight_km} km straight-line)` : "none"],
-      ["Hospital data", h ? `emergency: ${h.emergency}, trauma: ${h.trauma_capable}${h.trauma_hint ? ` (hint: ${h.trauma_hint})` : ""}` : null],
+      ["Hospital data", h ? `${h.trauma_label || "TRAUMA: UNVERIFIED"} · emergency: ${h.emergency}` : null],
       ["Resources", (rec.resources || []).join(", ") || "standard ambulance"],
       ["Notes", (rec.notes || []).join("; ")],
       ["Call-backs", (inc.callbacks || []).length ? `${inc.callbacks.length} (simulated)` : null],
@@ -266,6 +268,7 @@
       ["Peak", inc.peak_g != null ? `${num(inc.peak_g)} g` : null], ["Direction", inc.direction],
       ["Impacts", inc.impacts], ["Rollover", inc.rollover ? "yes" : "no"], ["Flags", (inc.flags || []).join(", ")],
       ["Location", inc.lat != null ? `${num(inc.lat, 5)}, ${num(inc.lon, 5)}` : "unknown (no GPS fix)"],
+      ["GPS fix", inc.gps_fix === false ? "GPS_FIX=false: speed gate failed open" : "yes"],
       ["Fix age", inc.fix_age_s != null ? `${num(inc.fix_age_s)} s` : null],
       ["Speed before", inc.speed_before_kmh != null ? `${num(inc.speed_before_kmh)} km/h` : null],
       ["Received", (inc.received || []).map((x) => `${x.channel} ${clock(x.at)}`).join(", ")],
@@ -289,6 +292,10 @@
   $("d-close").addEventListener("click", () => {
     if (confirm(`Close incident ${selected}? Its ambulance becomes free again.`))
       api(`/api/incidents/${selected}/status`, { method: "POST", body: JSON.stringify({ status: "closed" }) });
+  });
+  $("d-false").addEventListener("click", () => {
+    if (confirm(`Mark ${selected} as a FALSE ALARM? Its ambulance becomes free and the family gets a CANCELLED message.`))
+      api(`/api/incidents/${selected}/status`, { method: "POST", body: JSON.stringify({ status: "false_alarm" }) });
   });
   $("d-call").addEventListener("click", () => api(`/api/incidents/${selected}/callback`, { method: "POST" }));
   $("d-noteform").addEventListener("submit", async (ev) => {

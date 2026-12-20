@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>CrashGuard – live status</title>
+  <style>
+    :root { --bg:#f6f7f9; --card:#fff; --ink:#14181f; --muted:#5a6372; --line:#dde1e7; --red:#b3261e; --amber:#8a5a00;
+            --green:#1e6b3a; --blue:#1d4fd8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+    main { max-width:560px; margin:0 auto; padding:20px 16px 40px; }
+    h1 { font-size:15px; font-weight:600; color:var(--muted); margin:0 0 12px; letter-spacing:.02em; }
+    .banner { border-radius:14px; padding:18px; color:#fff; background:var(--muted); margin-bottom:14px; }
+    .banner.sev-red { background:var(--red); } .banner.sev-amber { background:var(--amber); }
+    .banner.sev-green { background:var(--green); } .banner.done { background:#3d4654; }
+    .banner b { display:block; font-size:24px; line-height:1.2; }
+    .banner span { display:block; margin-top:4px; opacity:.95; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+    .row { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-top:1px solid var(--line); }
+    .row:first-child { border-top:0; }
+    .row .k { color:var(--muted); } .row .v { font-weight:600; text-align:right; }
+    .warn { background:#fff4e0; border:1px solid #e8c37a; color:#5c3d00; border-radius:10px; padding:10px 12px; margin-bottom:14px; }
+    .actions { display:grid; gap:10px; }
+    .btn { display:block; text-align:center; padding:14px; border-radius:12px; font-weight:600; text-decoration:none;
+           border:1px solid var(--line); color:var(--ink); background:#fff; min-height:48px; }
+    .btn.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+    .btn:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+    .steps { list-style:none; margin:0; padding:0; }
+    .steps li { padding:6px 0 6px 26px; position:relative; color:var(--muted); }
+    .steps li::before { content:""; position:absolute; left:4px; top:13px; width:10px; height:10px; border-radius:50%;
+                        border:2px solid var(--line); background:#fff; }
+    .steps li.done { color:var(--ink); } .steps li.done::before { background:var(--green); border-color:var(--green); }
+    .steps li.now { color:var(--ink); font-weight:600; } .steps li.now::before { background:var(--blue); border-color:var(--blue); }
+    .small { font-size:13px; color:var(--muted); }
+    .err { text-align:center; padding:40px 0; color:var(--muted); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>CrashGuard · live status for family</h1>
+  <div id="app" aria-live="polite"><p class="err">Loading…</p></div>
+  <p class="small">This page updates every 5 seconds. It shows status only: the control room makes every decision.
+    Do not go to the scene if it is unsafe.</p>
+</main>
+<script>
+(() => {
+  const eid = decodeURIComponent(location.pathname.split("/").pop());
+  const k = new URLSearchParams(location.search).get("k") || "";
+  const app = document.getElementById("app");
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const safeUrl = (u, schemes) => { try { const x = new URL(u); return schemes.includes(x.protocol) ? x.href : null; } catch { return null; } };
+  const SEV = { RED: ["Severe crash", "sev-red"], critical: ["Critical crash", "sev-red"], severe: ["Severe crash", "sev-red"],
+    YELLOW: ["Moderate crash", "sev-amber"], moderate: ["Moderate crash", "sev-amber"],
+    GREEN: ["Minor crash", "sev-green"], minor: ["Minor crash", "sev-green"], manual_sos: ["SOS button pressed", "sev-amber"] };
+  // one list of steps for both data sources
+  const STEP = { new: 0, acknowledged: 0, alert: 0, cancel_window: 0, detected: 0, dispatched: 1, en_route: 1,
+    on_scene: 2, transporting: 3, to_hospital: 3, at_hospital: 4, closed: 4 };
+  const STEPS = ["Control room alerted", "Ambulance on the way", "Ambulance at the scene", "Going to hospital", "Handed over at hospital"];
+  const AMB = { available: "free", notified: "being asked", dispatched: "leaving now", "en route": "on the way", en_route: "on the way",
+    on_scene: "at the scene", "on scene": "at the scene", to_hospital: "going to hospital", transporting: "going to hospital",
+    "at hospital": "at hospital" };
+
+  function render(d) {
+    const [sevText, sevCls] = SEV[d.severity] || ["Crash alert", ""];
+    let head = `<div class="banner ${sevCls}"><b>${esc(sevText)}</b><span>Reported ${esc(new Date(d.created_at).toLocaleString())}</span></div>`;
+    if (d.status === "false_alarm") head = `<div class="banner done"><b>Cancelled: false alarm</b><span>The control room confirmed no ambulance is needed.</span></div>`;
+    else if (d.status === "closed") head = `<div class="banner done"><b>Incident closed</b><span>${d.hospital ? "Patient handed over at " + esc(d.hospital.name) : "Treated at the scene"}.</span></div>`;
+    const warn = [];
+    if (d.gps_fix === false) warn.push("No GPS fix: the location may be old or missing. The control room is confirming it by phone.");
+    if (d.simulated) warn.push("Demo: this incident comes from the CrashGuard simulator, not a real vehicle.");
+    const now = STEP[d.status] ?? 0, done = d.status === "closed";
+    const steps = d.status === "false_alarm" ? "" : `<section class="card"><ol class="steps">${STEPS.map((s, i) =>
+      `<li class="${i < now || done ? "done" : i === now ? "now" : ""}">${s}</li>`).join("")}</ol></section>`;
+    const a = d.ambulance, h = d.hospital;
+    const facts = `<section class="card">
+      <div class="row"><span class="k">Ambulance</span><span class="v">${a ? `${esc(a.id)}, ${esc(AMB[a.status] || a.status)}${a.eta_min != null && a.eta_min > 0 ? ` · about ${Math.max(1, Math.round(a.eta_min))} min` : ""}` : "Not assigned yet"}</span></div>
+      <div class="row"><span class="k">Hospital</span><span class="v">${h ? esc(h.name) : "Being chosen"}</span></div>
+      ${h && h.trauma_label ? `<div class="row"><span class="k">Hospital type</span><span class="v">${esc(h.trauma_label)}</span></div>` : ""}
+      <div class="row"><span class="k">Event</span><span class="v">${esc(d.event_id)}</span></div></section>`;
+    const map = d.maps_url && safeUrl(d.maps_url, ["https:"]), jitsi = d.jitsi_url && safeUrl(d.jitsi_url, ["https:"]);
+    const tel = d.control_tel && safeUrl(d.control_tel, ["tel:"]);
+    const acts = `<section class="actions">
+      ${tel ? `<a class="btn primary" href="${esc(tel)}">Call the control room (${esc(d.control_phone)})</a>` : ""}
+      ${jitsi ? `<a class="btn ${tel ? "" : "primary"}" href="${esc(jitsi)}" target="_blank" rel="noopener noreferrer">Join a voice call with the control room</a>` : ""}
+      ${map ? `<a class="btn" href="${esc(map)}" target="_blank" rel="noopener noreferrer">Open crash location in Google Maps</a>` : ""}</section>`;
+    app.innerHTML = head + warn.map((w) => `<div class="warn">${esc(w)}</div>`).join("") + steps + facts + acts;
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(`/api/track/${encodeURIComponent(eid)}?k=${encodeURIComponent(k)}`, { cache: "no-store" });
+      if (!r.ok) { app.innerHTML = `<p class="err">This link is not valid or has expired. Contact the control room.</p>`; return false; }
+      render(await r.json());
+    } catch { /* keep the last view; try again */ }
+    return true;
+  }
+  load().then((ok) => { if (ok) setInterval(load, 5000); });
+})();
+</script>
+</body>
+</html>

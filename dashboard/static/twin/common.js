@@ -35,7 +35,12 @@ const CG = (() => {
 
   async function api(path, opts = {}) {
     const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
-    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    if (!r.ok) {
+      const t = await r.text();
+      let detail = t;
+      try { detail = JSON.parse(t).detail || t; } catch { /* plain text */ }
+      throw new Error(typeof detail === "string" ? detail : `${r.status}`);
+    }
     return r.json();
   }
 

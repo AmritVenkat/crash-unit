@@ -274,10 +274,38 @@ def _unit(c, uid):
 def test_offer_goes_to_nearest_unit_for_each_place(live):
     c, _ = live
     a = _crash(c, "aaaa0001", VELLORE_CRASH)
-    b = _crash(c, "bbbb0002", POONAMALLEE_CRASH)
+    b = _crash(c, "bbbb0002", POONAMALLEE_CRASH, sev="YELLOW")
     assert a["offer_unit"] == "AMB-03"
-    assert b["offer_unit"] == "AMB-04"
+    assert b["offer_unit"] == "AMB-04"          # YELLOW car: nearest unit of any type
     assert _unit(c, "AMB-03")["status"] == "notified"
+
+
+def test_red_alert_gets_als_even_when_a_bls_unit_is_closer(live):
+    c, _ = live
+    inc = _crash(c, "cccc0003", POONAMALLEE_CRASH, sev="RED")
+    assert _unit(c, "AMB-04")["type"] == "BLS"
+    assert inc["offer_unit"] == "AMB-01" and _unit(c, "AMB-01")["type"] == "ALS"
+
+
+def test_two_wheeler_gets_als_and_falls_back_to_bls_with_a_note(live):
+    c, _ = live
+    _crash(c, "dddd0001", VELLORE_CRASH, sev="YELLOW", veh="two_wheeler")        # takes AMB-03 (ALS)
+    _crash(c, "dddd0002", POONAMALLEE_CRASH, sev="YELLOW", veh="two_wheeler")    # takes AMB-01 (ALS)
+    inc = _crash(c, "dddd0003", POONAMALLEE_CRASH, sev="YELLOW", veh="two_wheeler")
+    assert _unit(c, inc["offer_unit"])["type"] == "BLS"
+    assert any("no ALS unit free" in e["text"] for e in c.get("/api/incidents/dddd0003").json()["timeline"])
+
+
+def test_road_eta_picks_the_fastest_not_the_nearest():
+    from dashboard.routing import eta_minutes
+    origins = [(12.0, 79.0), (12.1, 79.1)]
+    fake = lambda url, timeout: {"code": "Ok", "durations": [[25 * 60.0], [9 * 60.0]]}  # noqa: E731
+    assert eta_minutes(origins, (12.2, 79.2), fetch=fake) == {"minutes": [25.0, 9.0], "source": "osrm"}
+
+    def down(url, timeout):
+        raise OSError("offline")
+    out = eta_minutes(origins, (12.2, 79.2), fetch=down)
+    assert out["source"] == "straight_line" and len(out["minutes"]) == 2
 
 
 def test_simulated_crew_accepts_drives_and_completes(live):

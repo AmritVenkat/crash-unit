@@ -13,6 +13,8 @@ import urllib.request
 from .hospitals import haversine_km
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
+OSRM_TABLE_URL = "https://router.project-osrm.org/table/v1/driving/"
+FALLBACK_KMH = 30.0        # ASSUMPTION: straight-line km at 30 km/h when no road ETA is available
 LABEL = "estimate, dispatcher decides"
 TIMEOUT_S = 3.0
 
@@ -55,3 +57,28 @@ def route(points, fetch=_http_get_json) -> dict:
                 "label": LABEL}
     except Exception:  # noqa: BLE001 - any failure -> straight line, never block the dispatcher
         return straight_line(points)
+
+
+def straight_eta(origins, dest) -> dict:
+    mins = [round(haversine_km(*o, *dest) / FALLBACK_KMH * 60, 1) for o in origins]
+    return {"minutes": mins, "source": "straight_line"}
+
+
+def eta_minutes(origins, dest, fetch=_http_get_json) -> dict:
+    """Road driving time from each origin to dest, in ONE OSRM table request; straight-line fallback on any error."""
+    if not origins:
+        return {"minutes": [], "source": "none"}
+    try:
+        pts = list(origins) + [dest]
+        coords = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in pts)
+        src = ";".join(str(i) for i in range(len(origins)))
+        data = fetch(f"{OSRM_TABLE_URL}{coords}?sources={src}&destinations={len(origins)}&annotations=duration",
+                     TIMEOUT_S)
+        if data.get("code") != "Ok":
+            raise ValueError(data.get("code"))
+        mins = [None if row[0] is None else round(row[0] / 60.0, 1) for row in data["durations"]]
+        if all(m is None for m in mins):
+            raise ValueError("no route")
+        return {"minutes": mins, "source": "osrm"}
+    except Exception:  # noqa: BLE001 - never block the dispatcher
+        return straight_eta(origins, dest)

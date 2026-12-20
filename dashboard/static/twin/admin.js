@@ -188,7 +188,10 @@
     const box = $("detail"), d = S.selDetail;
     if (!d) return;
     if (fresh || !box.querySelector("#d-head")) {
+      S.actFor = null;
       box.innerHTML = `<div class="d-head" id="d-head"></div><div id="d-focus"></div>
+        <section class="card" id="d-act" hidden><div class="card-h"><h3>Dispatcher actions</h3><span class="aside">override the automatic choice</span></div><div id="d-act-body"></div></section>
+        <section class="card" id="d-contact"><div class="card-h"><h3>Family and calls</h3><span class="aside" id="d-notif"></span></div><div id="d-contact-body"><p class="note-s">Loading…</p></div></section>
         <section class="card"><div class="card-h"><h3>Detection chain</h3><span class="aside" id="d-steps"></span></div><div id="d-chain"></div></section>
         <div class="two">
           <section class="card"><div class="card-h"><h3>Airbag</h3><span class="sim-note">Simulated</span></div><div id="d-bag"></div></section>
@@ -203,8 +206,11 @@
     const sc = CG.sevClass(d.severity_class);
     $("d-head").innerHTML = `<div class="row1"><h2>${esc(d.id)}</h2><span class="pill s-${d.status}">${esc(CG.statusLabel(d.status))}</span></div>
       <div class="d-sev"><span class="sev ${sc}">${esc(CG.sevLabel(d.severity_class))}</span><span class="score">${d.severity_score} / 100</span>${d.direction && d.direction !== "none" ? `<span class="muted">${esc(d.direction)} impact</span>` : ""}</div>
+      <div class="d-raw num"><span title="Change in speed over the impact (Delta-V)">ΔV <b>${d.delta_v_kmh ?? (d.features && d.features.delta_v_kmh != null ? d.features.delta_v_kmh.toFixed(1) : "–")}</b> km/h</span><span title="Peak acceleration">peak <b>${d.peak_g ?? (d.features ? d.features.peak_g.toFixed(1) : "–")}</b> g</span>${d.gps_fix === false ? '<span class="gps-bad" title="No GPS fix: location is last known and the speed gate failed open">GPS_FIX=false</span>' : ""}</div>
       <div class="sub"><b>${esc(d.city)}</b>, ${esc(d.unit_id)}${d.unit_kind === "hardware" ? '<span class="hw-tag">ESP32</span>' : ""}. ${d.trigger === "manual" ? "SOS pressed" : "Automatic trigger"} ${CG.ago(d.created_at)}.</div>`;
     $("d-focus").innerHTML = focusHtml(d);
+    renderActions(d);
+    if (fresh) loadContact(d.id);
     const cb = $("d-cancel");
     if (cb) cb.onclick = () => CG.api(`/api/twin/incidents/${encodeURIComponent(d.id)}/cancel`, { method: "POST", body: JSON.stringify({ by: "operator" }) }).catch(() => {});
     $("d-chain").innerHTML = CG.timeline(d.timeline, S.tlLen);
@@ -235,6 +241,63 @@
       ${(d.notes || []).map((n) => `<div class="fact-row"><span class="k">Note</span><span class="v" style="font-family:var(--ui)">${esc(CG.unsim(n))}</span></div>`).join("")}`;
     $("d-msd").textContent = d.msd ? JSON.stringify({ ...d.msd, optionalAdditionalData: { ...d.msd.optionalAdditionalData, imu_window: "(200 samples, see the impact window chart)" } }, null, 1) : "Built when the alert is sent, after the cancel window.";
     tickCountdown();
+  }
+
+  // ---- dispatcher override, false alarm, family contact
+  const near = (a, d) => Math.hypot(a.lat - d.location.lat, (a.lon - d.location.lon) * Math.cos(d.location.lat * Math.PI / 180)) * 111;
+  function renderActions(d) {
+    const card = $("d-act"), canAct = OPEN(d.status) && !["cancel_window", "detected"].includes(d.status);
+    card.hidden = !canAct;
+    if (!canAct) { S.actFor = null; return; }
+    const key = `${d.id}|${d.status}|${d.ambulance_id}|${d.hospital_id}`;
+    if (S.actFor === key) return;          // keep the dispatcher's selection while other fields update
+    S.actFor = key;
+    const withPatient = ["on_scene", "to_hospital"].includes(d.status);
+    const free = [...S.amb.values()].filter((a) => a.city === d.city && a.status === "available").sort((x, y) => near(x, d) - near(y, d)).slice(0, 12);
+    const hs = [...S.hosp.values()].filter((h) => h.city === d.city);
+    $("d-act-body").innerHTML = `<div class="act-grid">
+      <label>Ambulance<select class="select" id="act-amb" ${withPatient ? "disabled" : ""}><option value="">Keep ${esc(d.ambulance_id || "automatic choice")}</option>
+        ${free.map((a) => `<option value="${esc(a.id)}">${esc(a.id)} ${esc(a.type)} · ${near(a, d).toFixed(1)} km</option>`).join("")}</select></label>
+      <label>Hospital<select class="select" id="act-hosp"><option value="">Keep ${esc(d.hospital_name || "automatic choice")}</option>
+        ${hs.filter((h) => h.id !== d.hospital_id).map((h) => `<option value="${esc(h.id)}">${esc(h.name)} · ${esc(h.trauma_label || (h.trauma ? "trauma" : "general"))} · ${h.beds_free} beds</option>`).join("")}</select></label>
+      </div><div class="act-btns"><button class="btn primary" id="act-go">Apply change</button><button class="btn danger" id="act-fa">Mark false alarm</button></div>
+      <p class="note-s" id="act-msg" role="status"></p>`;
+    const msg = (t) => { $("act-msg").textContent = t; };
+    $("act-go").onclick = async () => {
+      const body = { ambulance_id: $("act-amb").value || null, hospital_id: $("act-hosp").value || null, by: "dispatcher" };
+      if (!body.ambulance_id && !body.hospital_id) return msg("Pick a different ambulance or hospital first.");
+      try { await CG.api(`/api/twin/incidents/${encodeURIComponent(d.id)}/assign`, { method: "POST", body: JSON.stringify(body) }); msg("Change applied."); }
+      catch (e) { msg(`Not applied: ${e.message || e}`); }
+    };
+    $("act-fa").onclick = async () => {
+      if (!confirm(`Close ${d.id} as a FALSE ALARM? The ambulance goes back to base and the family gets a CANCELLED message.`)) return;
+      try { await CG.api(`/api/twin/incidents/${encodeURIComponent(d.id)}/false_alarm`, { method: "POST", body: JSON.stringify({ by: "dispatcher" }) }); }
+      catch (e) { msg(`Not closed: ${e.message || e}`); }
+    };
+  }
+  async function loadContact(id) {
+    let c;
+    try { c = await CG.api(`/api/incidents/${encodeURIComponent(id)}/contact`); } catch { c = null; }
+    if (S.sel !== id || !$("d-contact-body")) return;
+    if (!c) { $("d-contact-body").innerHTML = `<p class="note-s">Contact details unavailable.</p>`; return; }
+    const ice = c.ice, n = c.notifications || [];
+    const last = n.length ? n[n.length - 1] : null;
+    $("d-notif").textContent = last ? `ntfy ${last.kind}: ${last.state}` : (ice && ice.ntfy_topic ? "no push sent yet" : "");
+    $("d-contact-body").innerHTML = `<div class="facts">
+      ${ice ? `<div class="fact-row"><span class="k">Emergency contact</span><span class="v" style="font-family:var(--ui)">${esc(ice.name)}${ice.relation ? `, ${esc(ice.relation)}` : ""}</span></div>
+        ${ice.blood_group ? `<div class="fact-row"><span class="k">Blood group</span><span class="v">${esc(ice.blood_group)}</span></div>` : ""}
+        ${ice.allergies ? `<div class="fact-row"><span class="k">Allergies</span><span class="v" style="font-family:var(--ui)">${esc(ice.allergies)}</span></div>` : ""}
+        ${ice.ntfy_topic ? "" : `<div class="fact-row"><span class="k">Family push</span><span class="v" style="font-family:var(--ui)">no ntfy topic set</span></div>`}`
+      : `<div class="fact-row"><span class="k">Emergency contact</span><span class="v" style="font-family:var(--ui)">none on file for ${esc(c.vehicle_id)}</span></div>`}
+      </div><div class="act-btns">
+      ${c.ice_tel ? `<a class="btn primary" href="${esc(c.ice_tel)}">Call ${esc(ice.name)}</a>` : ""}
+      <a class="btn" href="${esc(c.jitsi_url)}" target="_blank" rel="noopener noreferrer">Open voice room (Jitsi)</a>
+      <button class="btn" id="copy-track">Copy family tracking link</button></div>
+      <p class="note-s">The voice room and tracking link are unique to this incident. Share them only with the family.</p>`;
+    $("copy-track").onclick = async () => {
+      try { await navigator.clipboard.writeText(c.track_url); $("copy-track").textContent = "Link copied"; }
+      catch { prompt("Copy the tracking link:", c.track_url); }
+    };
   }
 
   function tickCountdown() {
@@ -278,6 +341,7 @@
     for (const [k, li] of uliById) li.setAttribute("aria-selected", String(k === id));
     if (!unitView) unitView = CG.UnitView($("ufull"), { compact: false });
     watch();
+    renderIce(id);
     CG.api(`/api/units/${encodeURIComponent(id)}`).then(renderUnitFull);
   }
   function renderUnitFull(s) {
@@ -288,6 +352,27 @@
       <a class="btn" href="/unit?id=${encodeURIComponent(s.id)}" target="_blank" rel="noopener">Open vehicle view</a>`;
     const link = $("u-head").querySelector("[data-inc]");
     if (link) link.onclick = (e) => { e.preventDefault(); showTab("live"); select(link.dataset.inc); };
+  }
+  async function renderIce(id) {
+    const box = $("u-ice");
+    let p = null;
+    try { p = await CG.api(`/api/ice/${encodeURIComponent(id)}`); } catch { p = null; }
+    if (S.selUnit !== id) return;
+    const f = (k, label, extra = "") => `<label>${label}<input class="select" name="${k}" value="${esc((p && p[k]) || "")}" ${extra}></label>`;
+    box.innerHTML = `<form class="card ice-form" id="ice-form"><div class="card-h"><h3>Emergency contact (ICE)</h3><span class="aside">${p ? "saved" : "none on file"}</span></div>
+      <div class="act-grid">${f("name", "Name", 'required maxlength="80"')}${f("relation", "Relation", 'maxlength="40"')}
+      ${f("phone", "Phone", 'type="tel" maxlength="20" placeholder="+91 98765 43210"')}${f("ntfy_topic", "ntfy topic", 'maxlength="64" pattern="[A-Za-z0-9_-]+" placeholder="long random name"')}
+      ${f("blood_group", "Blood group", 'maxlength="8"')}${f("allergies", "Allergies", 'maxlength="200"')}</div>
+      <div class="act-btns"><button class="btn primary" type="submit">Save</button>${p ? '<button class="btn" type="button" id="ice-del">Remove</button>' : ""}</div>
+      <p class="note-s" id="ice-msg" role="status">Anyone who knows an ntfy.sh topic can read it: use a long random topic.</p></form>`;
+    $("ice-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target).entries());
+      try { await CG.api(`/api/ice/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }); renderIce(id); }
+      catch (err) { $("ice-msg").textContent = `Not saved: ${err.message || err}`; }
+    };
+    const del = $("ice-del");
+    if (del) del.onclick = async () => { await CG.api(`/api/ice/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {}); renderIce(id); };
   }
   function watch() { ws.watch(!$("tab-units").hidden && S.selUnit ? [S.selUnit] : []); }
 
@@ -348,7 +433,7 @@
         for (const h of ev.hospitals) {
           S.hosp.set(h.id, h);
           L.marker([h.lat, h.lon], { icon: L.divIcon({ className: "", html: `<i class="hos-ic ${h.trauma ? "trauma" : ""}">+</i>`, iconSize: [16, 16] }) })
-            .bindTooltip(() => { const x = S.hosp.get(h.id); return `<b>${esc(x.name)}</b><br>${x.trauma ? "Trauma centre" : "General hospital"}, ${x.beds_free} of ${x.beds_total} beds free`; }).addTo(layers.hosp);
+            .bindTooltip(() => { const x = S.hosp.get(h.id); return `<b>${esc(x.name)}</b><br>${esc(x.trauma_label || (x.trauma ? "Trauma centre" : "General hospital"))}, ${x.beds_free} of ${x.beds_total} beds free`; }).addTo(layers.hosp);
         }
         for (const a of ev.ambulances) { S.amb.set(a.id, a); ambMarker(a); }
         for (const u of ev.units) { S.units.set(u[0], u); vehMarker(u); }
