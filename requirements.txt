@@ -13,3 +13,4 @@ joblib>=1.4
 websockets>=12
 # only for exporting the model to firmware/include/cs_model.h (sim/ml/train.py); needs Python 3.11
 emlearn==0.23.2; python_version < "3.12"
+segno>=1.6        # QR stickers (dashboard/pages.py)

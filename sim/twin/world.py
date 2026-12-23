@@ -20,6 +20,7 @@ import numpy as np
 
 from ml import imu_synth as S
 from ml.model import Scorer
+from twin.hazards import KINDS as HAZARD_KINDS, HazardMap
 
 from . import sensors as X
 from .geo import CITIES, Grid, Mover, fake_hospitals, haversine_km
@@ -43,6 +44,27 @@ INC_STATES = ["detected", "cancel_window", "alert", "dispatched", "en_route", "o
 
 def _r(x, n=5):
     return None if x is None else round(float(x), n)
+
+
+def triage_hints(inc: dict) -> list[str]:
+    """Mechanism-of-injury prompts for the receiving team (field-triage style). Prompts, not a diagnosis."""
+    out = []
+    dv, veh, d = inc.get("delta_v_kmh") or 0, inc.get("vehicle_type") or "car", inc.get("direction")
+    if inc.get("severity_class") in ("severe", "critical") or dv >= 40:
+        out.append("High-energy mechanism: consider trauma team activation")
+    if d == "rollover":
+        out.append("Rollover: spinal precautions; ask about ejection")
+    if d in ("left", "right"):
+        out.append("Side impact: check chest, abdomen and pelvis")
+    if d == "front" and dv >= 25:
+        out.append("Frontal: steering-wheel and lower-limb injuries likely")
+    if veh == "two_wheeler":
+        out.append("Two-wheeler: head injury likely; helmet off only by trained staff with in-line support")
+    if (inc.get("airbag") or {}).get("deploy"):
+        out.append("Airbag deployed: face, eyes, forearms")
+    if (inc.get("occupants") or 1) > 1:
+        out.append(f"{inc['occupants']} occupants reported by the seat sensors (SIMULATED)")
+    return out or ["Low-energy mechanism by the unit's numbers: assess as usual"]
 
 
 class Unit:
@@ -134,6 +156,7 @@ class World:
         self.settings = {"crash_interval_s": 10.0, "paused": False, "speedup": SPEEDUP, "cancel_s": CANCEL_S}
         self.grids = {c: Grid(c, self.rng) for c in CITIES}
         self.hospitals = {c: fake_hospitals(c, self.grids[c], self.rng) for c in CITIES}
+        self.hazards = HazardMap(self.grids, np.random.default_rng(seed + 101), now=clock())
         self.units: dict[str, Unit] = {}
         self.ambulances: dict[str, dict] = {}
         for c, meta in CITIES.items():
@@ -415,6 +438,51 @@ class World:
             return g.manhattan_km(g.nearest_node(a["lat"], a["lon"]), scene) / speed * 60
         a = min(cand, key=eta)
         self._send_ambulance(inc, a, "dispatched by ETA", note)
+
+    # ------------------------------------------------------------------ bystander + hospital views
+    def bystander_location(self, unit_id: str, lat: float, lon: float, accuracy_m: float | None = None) -> dict | None:
+        """A bystander scanned the vehicle's QR sticker and shared their phone's position. If the unit has an open
+        incident with no location (starter kit: no GPS), this fills the gap and dispatch can go ahead."""
+        u = self.units.get(unit_id)
+        inc = self.incidents.get(u.incident_id) if u and u.incident_id else None
+        if inc is None or inc["status"] in ("cancelled", "false_alarm", "closed"):
+            return None
+        if inc["location"].get("lat") is not None and inc["location"].get("trusted"):
+            self._log(inc, "bystander", "Bystander at the scene confirmed the crash (location already known)")
+            return inc
+        inc["location"].update(lat=round(lat, 6), lon=round(lon, 6), trusted=True, source="BYSTANDER PHONE",
+                               note=f"from a bystander's phone, about ±{round(accuracy_m or 50)} m")
+        inc["gps_fix"] = True
+        u.lat, u.lon = lat, lon
+        self._log(inc, "bystander", f"Bystander shared the scene location (±{round(accuracy_m or 50)} m) from the "
+                  "vehicle's QR sticker", changes={"needs_location": False})
+        if inc["status"] == "alert" and not inc.get("ambulance_id"):
+            self._dispatch(inc)
+        return inc
+
+    def hospital_inbound(self, hid: str) -> dict | None:
+        """What an emergency department needs before the ambulance arrives. No names: mechanism, ETA, hints."""
+        hosp = next((h for hs in self.hospitals.values() for h in hs if h["id"] == hid), None)
+        if hosp is None:
+            return None
+        rows = []
+        for inc in self.incidents.values():
+            if inc.get("hospital_id") != hid:
+                continue
+            done = inc["status"] == "closed"                       # closed = handed over at this hospital
+            a = self.ambulances.get(inc.get("ambulance_id")) if inc.get("ambulance_id") and not done else None
+            rows.append({"id": inc["id"], "status": inc["status"], "severity_class": inc["severity_class"],
+                         "severity_score": inc["severity_score"], "event_class": inc["event_class"],
+                         "direction": inc["direction"], "delta_v_kmh": inc.get("delta_v_kmh"),
+                         "peak_g": inc.get("peak_g"), "vehicle_type": inc.get("vehicle_type") or "car",
+                         "airbag": bool((inc.get("airbag") or {}).get("deploy")), "occupants": inc.get("occupants"),
+                         "ambulance": a and {"id": a["id"], "type": a["type"], "status": a["status"],
+                                             "eta_min": a.get("eta_min")},
+                         "created_at": inc["created_at"], "simulated": inc["unit_kind"] == "virtual",
+                         "hints": triage_hints(inc)})
+        order = {"to_hospital": 0, "on_scene": 1, "en_route": 2, "dispatched": 3, "alert": 4, "closed": 5}
+        rows.sort(key=lambda r: (order.get(r["status"], 4), (r["ambulance"] or {}).get("eta_min") or 99))
+        return {"hospital": {k: v for k, v in hosp.items() if k != "node"}, "inbound": rows[:30]}
 
     def _send_ambulance(self, inc, a, how, note=None, hosp=None):
         city = inc["city"]
@@ -730,6 +798,8 @@ class World:
         # units
         for u in self.units.values():
             u.move(dt_s, now)
+            if u.kind == "virtual" and not u.incident_id:
+                self.hazards.observe(u, now)
             reset_at = getattr(u, "_reset_at", None)
             if reset_at and now >= reset_at and not u.incident_id:
                 u._reset_at = None
@@ -749,6 +819,9 @@ class World:
                 elif inc["_deadline"] is not None and now >= inc["_deadline"]:
                     if inc["p_crash"] < 0.5 and inc["unit_kind"] == "virtual":
                         self.stats["false_alarms"] += 1
+                        if inc["event_class"] in HAZARD_KINDS and inc["location"].get("lat") is not None:
+                            self.hazards.add(inc["event_class"], inc["city"], inc["location"]["lat"],
+                                             inc["location"]["lon"], now, inc["unit_id"], "false trigger, classified")
                         self._set_status(inc, "false_alarm", f"Classifier: {inc['event_class']} (p_crash "
                                          f"{inc['p_crash']:.2f}): treated as false alarm, no dispatch")
                         self._finish_unit(inc, 3.0)

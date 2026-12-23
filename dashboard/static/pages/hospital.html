@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>CrashGuard – inbound to emergency</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="/static/twin/twin.css">
+<style>
+  body { min-height: 100vh; }
+  .top { display: flex; align-items: baseline; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-5) var(--sp-6) var(--sp-4); border-bottom: 1px solid var(--line); }
+  .top h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.02em; }
+  .top .tag { font-size: 14px; color: var(--muted); }
+  .top .clock { margin-left: auto; font: 500 28px var(--mono); color: var(--text); }
+  .summary { display: flex; gap: var(--sp-6); padding: var(--sp-4) var(--sp-6); color: var(--muted); font-size: 15px; }
+  .summary b { color: var(--text); font-size: 22px; font-weight: 600; margin-right: 6px; }
+  .list { display: grid; gap: var(--sp-3); padding: var(--sp-2) var(--sp-6) var(--sp-7); grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
+  .pt { display: grid; grid-template-columns: 8px 112px 1fr; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-3); overflow: hidden; }
+  .pt .rail { background: var(--c, var(--muted)); }
+  .pt .eta { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: var(--sp-4) var(--sp-2); border-right: 1px solid var(--line); }
+  .pt .eta .n { font: 700 44px/1 var(--mono); letter-spacing: -.03em; }
+  .pt .eta .u { font-size: 13px; color: var(--muted); margin-top: 4px; text-align: center; }
+  .pt .eta.here .n { font-size: 22px; }
+  .pt .body { padding: var(--sp-4) var(--sp-5); min-width: 0; }
+  .pt .row1 { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+  .pt .sev { font-weight: 700; font-size: 18px; color: var(--c); }
+  .pt .score { font: 500 14px var(--mono); color: var(--muted); }
+  .pt .st { margin-left: auto; font-size: 13px; padding: 3px 10px; border-radius: 99px; background: var(--surface-3); color: var(--text); }
+  .pt .mech { margin: 6px 0 0; font-size: 16px; }
+  .pt .amb { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+  .pt ul { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .pt li { font-size: 15px; padding-left: 16px; position: relative; }
+  .pt li::before { content: ""; position: absolute; left: 0; top: .62em; width: 7px; height: 7px; border-radius: 2px; background: var(--c); }
+  .pt.done { opacity: .55; }
+  .empty { margin: var(--sp-7) var(--sp-6); padding: var(--sp-6); border: 1px dashed var(--line-2); border-radius: var(--r-3); color: var(--muted); font-size: 18px; max-width: 46rem; }
+  .foot { padding: 0 var(--sp-6) var(--sp-6); color: var(--faint); font-size: 13px; max-width: 60rem; }
+  .pick { padding: var(--sp-5) var(--sp-6); display: grid; gap: var(--sp-5); }
+  .pick h2 { margin: 0 0 var(--sp-2); font-size: 16px; font-weight: 600; color: var(--muted); }
+  .pick ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  .pick a { display: block; padding: var(--sp-3) var(--sp-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); color: var(--text); text-decoration: none; }
+  .pick a:hover, .pick a:focus-visible { border-color: var(--accent); }
+  .pick a span { display: block; font-size: 13px; color: var(--muted); }
+  .err { margin: var(--sp-6); color: var(--crit); font-size: 16px; }
+  @media (max-width: 520px) { .list { grid-template-columns: 1fr; padding: var(--sp-2) var(--sp-3) var(--sp-6); } .pt { grid-template-columns: 6px 84px 1fr; } .pt .eta .n { font-size: 34px; } .top, .summary { padding-left: var(--sp-4); padding-right: var(--sp-4); } .top .clock { font-size: 20px; } }
+</style>
+</head>
+<body>
+<header class="top"><h1 id="name">Inbound to emergency</h1><span class="tag" id="tag"></span><span class="clock" id="clock" aria-hidden="true"></span></header>
+<div id="app"></div>
+<script src="/static/twin/common.js"></script>
+<script>
+(() => {
+  const esc = CG.esc, $ = (id) => document.getElementById(id);
+  const hid = decodeURIComponent((location.pathname.match(/^\/hospital\/([^/]+)/) || [])[1] || "");
+  const hk = new URLSearchParams(location.search).get("hk");
+  const q = hk ? `?hk=${encodeURIComponent(hk)}` : "";
+  const SEV = { critical: ["Critical", "#f2555a"], severe: ["Severe", "#ff7a45"], moderate: ["Moderate", "#f5b53d"], minor: ["Minor", "#2fd195"], manual_sos: ["SOS, no crash data", "#a78bfa"], none: ["Unclassified", "#8b98ad"] };
+  const STATUS = { alert: "Ambulance being assigned", dispatched: "Ambulance assigned", en_route: "Ambulance going to the scene", on_scene: "Crew on scene", to_hospital: "Bringing the patient to you", closed: "Handed over here" };
+  const DIR = { front: "frontal impact", rear: "rear impact", left: "left-side impact", right: "right-side impact", rollover: "rollover" };
+  const VEH = { two_wheeler: "Two-wheeler", car: "Car", truck: "Truck" };
+  setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }, 1000);
+
+  async function picker() {
+    $("name").textContent = "Choose an emergency department";
+    try {
+      const hs = await CG.api("/api/hospitals/twin");
+      const by = {};
+      hs.forEach((h) => (by[h.city] = by[h.city] || []).push(h));
+      $("app").innerHTML = `<div class="pick">${Object.entries(by).map(([c, l]) => `<section><h2>${esc(c)}</h2><ul>${l.map((h) =>
+        `<li><a href="${esc(h.link)}">${esc(h.name)}<span>${esc(h.trauma_label)}</span></a></li>`).join("")}</ul></section>`).join("")}</div>
+        <p class="foot">Each department gets its own link. Open it on the screen in the emergency room; it updates by itself.</p>`;
+    } catch (e) { $("app").innerHTML = `<p class="err">Could not load the list: ${esc(e.message || e)}. Operators sign in at /login.</p>`; }
+  }
+
+  function card(r) {
+    const [label, col] = SEV[r.severity_class] || SEV.none;
+    const a = r.ambulance, done = r.status === "closed", mins = a && a.eta_min != null ? Math.max(0, Math.round(a.eta_min)) : null;
+    // only the last leg's ETA is "to you"; before that, show where the crew is
+    const eta = done ? `<div class="eta here"><span class="n">Here</span></div>`
+      : r.status === "to_hospital" ? `<div class="eta"><span class="n">${mins ?? "–"}</span><span class="u">min to you</span></div>`
+      : r.status === "on_scene" ? `<div class="eta here"><span class="n">Scene</span><span class="u">crew working</span></div>`
+      : `<div class="eta here"><span class="n">Scene</span><span class="u">${mins != null ? `crew in ${mins} min` : "crew assigned"}</span></div>`;
+    const mech = [VEH[r.vehicle_type] || "Vehicle", DIR[r.direction] || null, r.delta_v_kmh ? `ΔV ${r.delta_v_kmh} km/h` : null, r.airbag ? "airbag deployed" : null].filter(Boolean).join(", ");
+    return `<article class="pt ${done ? "done" : ""}" style="--c:${col}"><div class="rail"></div>${eta}<div class="body">
+      <div class="row1"><span class="sev">${label}</span><span class="score">${Math.round(r.severity_score)}/100</span><span class="st">${esc(STATUS[r.status] || CG.pretty(r.status))}</span></div>
+      <p class="mech">${esc(mech)}</p>
+      <p class="amb">${a ? `${esc(a.id)}, ${esc(a.type)} crew` : done ? "Crew has left" : "No ambulance assigned yet"}. Alert ${esc(CG.ago(r.created_at))}. ${esc(r.id)}${r.simulated ? " (SIMULATED)" : ""}</p>
+      <ul>${r.hints.map((h) => `<li>${esc(h)}</li>`).join("")}</ul></div></article>`;
+  }
+
+  async function board() {
+    try {
+      const d = await CG.api(`/api/hospital/${encodeURIComponent(hid)}/inbound${q}`);
+      $("name").textContent = d.hospital.name;
+      $("tag").textContent = `${d.hospital.trauma_label}, ${d.hospital.beds_free} beds free of ${d.hospital.beds_total}`;
+      document.title = `Inbound – ${d.hospital.name}`;
+      const coming = d.inbound.filter((r) => r.status !== "closed"), here = d.inbound.filter((r) => r.status === "closed");
+      const crit = coming.filter((r) => ["critical", "severe"].includes(r.severity_class)).length;
+      $("app").innerHTML = `<div class="summary"><span><b>${coming.length}</b>on the way</span><span><b>${crit}</b>severe or critical</span><span><b>${here.length}</b>arrived recently</span></div>`
+        + (d.inbound.length ? `<div class="list">${[...coming, ...here.slice(0, 6)].map(card).join("")}</div>`
+          : `<p class="empty">No patients on the way. This screen updates by itself every few seconds.</p>`)
+        + `<p class="foot">Mechanism and hints come from the crash unit's sensors and are prompts, not a diagnosis. No names or phone numbers are shown here. Hospitals and crashes in this demo are SIMULATED.</p>`;
+    } catch (e) {
+      $("app").innerHTML = `<p class="err">${/login required|401/.test(String(e.message || e)) ? "This link needs its access key (hk). Ask the control room for your department's link." : "Connection lost. Retrying…"}</p>`;
+    }
+  }
+
+  if (hid) { board(); setInterval(board, 3000); } else picker();
+})();
+</script>
+</body>
+</html>

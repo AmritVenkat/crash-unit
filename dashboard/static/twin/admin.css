@@ -241,3 +241,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .ice-form input.select { font: inherit; }
 .ice-form .consent { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 4px; font-size: 14px; line-height: 1.4; }
 .ice-form .consent input { margin-top: 3px; width: 16px; height: 16px; flex: none; }
+
+/* links to the other views */
+.xlinks { display: flex; gap: var(--sp-1); margin-right: var(--sp-3); }
+.xlinks a { padding: 5px 10px; border-radius: var(--r-1); color: var(--muted); font-size: 13px; text-decoration: none; }
+.xlinks a:hover, .xlinks a:focus-visible { color: var(--text); background: var(--surface-2); }
+@media (max-width: 1100px) { .xlinks { display: none; } }

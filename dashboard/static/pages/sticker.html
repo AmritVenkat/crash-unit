@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrashGuard QR sticker</title>
+<style>
+  body { margin: 0; background: #e9ecef; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #121212; }
+  .bar { display: flex; gap: 12px; align-items: center; padding: 14px 20px; background: #fff; border-bottom: 1px solid #d0d4d9; }
+  .bar p { margin: 0; flex: 1; color: #4a4a4a; }
+  .bar button { padding: 9px 16px; border: 0; border-radius: 8px; background: #121212; color: #fff; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  .sheet { display: grid; place-items: center; padding: 32px 16px; }
+  .sticker { width: 86mm; background: #fff; border-radius: 6mm; padding: 6mm 6mm 5mm; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); text-align: center; border: 1.2mm solid #c8102e; }
+  .sticker h1 { margin: 0; font-size: 7mm; line-height: 1.1; color: #c8102e; letter-spacing: -.01em; }
+  .sticker .sub { margin: 1.5mm 0 3mm; font-size: 3.6mm; }
+  .sticker img { width: 52mm; height: 52mm; display: block; margin: 0 auto; image-rendering: pixelated; }
+  .sticker .how { margin: 3mm 0 0; font-size: 3.2mm; color: #333; }
+  .sticker .id { margin: 2mm 0 0; font: 600 3mm ui-monospace, Consolas, monospace; color: #555; }
+  @media print { body { background: #fff; } .bar { display: none; } .sheet { padding: 0; place-items: start; } .sticker { box-shadow: none; } }
+</style>
+</head>
+<body>
+<div class="bar"><p>Print on weatherproof vinyl and stick it where a bystander sees it: rear mudguard, helmet back, or near the number plate.</p><button type="button" onclick="print()">Print sticker</button></div>
+<div class="sheet">
+  <div class="sticker">
+    <h1>Crash? Scan to help</h1>
+    <p class="sub">Call 112 and send this spot to the ambulance control room</p>
+    <img id="qr" alt="QR code that opens the help page for this vehicle">
+    <p class="how">No app needed. Your name is not shared.</p>
+    <p class="id" id="dev"></p>
+  </div>
+</div>
+<script>
+  const dev = decodeURIComponent(location.pathname.split("/").pop() || "");
+  document.getElementById("dev").textContent = dev;
+  document.getElementById("qr").src = `/qr/${encodeURIComponent(dev)}.svg`;
+</script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrashGuard – road hazards from the fleet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/twin/twin.css">
+<style>
+  html, body { height: 100%; }
+  .wrap { height: 100vh; display: grid; grid-template-columns: 360px 1fr; }
+  aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg-2); }
+  .head { padding: var(--sp-5) var(--sp-5) var(--sp-4); border-bottom: 1px solid var(--line); }
+  .head h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+  .head p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+  .controls { display: grid; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line); }
+  .controls label.f { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .controls select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-1); padding: 7px 10px; }
+  .kinds { display: flex; gap: var(--sp-2); flex-wrap: wrap; border: 0; padding: 0; margin: 0; }
+  .kinds legend { font-size: 13px; color: var(--muted); margin-bottom: 4px; padding: 0; }
+  .kinds label { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--surface); font-size: 14px; cursor: pointer; }
+  .kinds input { accent-color: var(--k); }
+  .kinds i { width: 10px; height: 10px; border-radius: 50%; background: var(--k); }
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line); }
+  .totals div { display: grid; }
+  .totals b { font: 500 24px var(--mono); }
+  .totals span { font-size: 12px; color: var(--muted); }
+  .spots { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: var(--sp-2) 0; list-style: none; }
+  .spots li button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 12px 1fr auto; gap: var(--sp-3); align-items: center; width: 100%; padding: var(--sp-3) var(--sp-5); cursor: pointer; }
+  .spots li button:hover, .spots li button:focus-visible { background: var(--surface); }
+  .spots i { width: 12px; height: 12px; border-radius: 50%; background: var(--k); }
+  .spots .t { font-size: 14px; }
+  .spots .s { font-size: 12px; color: var(--muted); }
+  .spots .n { font: 500 14px var(--mono); color: var(--muted); }
+  .foot { padding: var(--sp-3) var(--sp-5) var(--sp-4); border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: grid; gap: 6px; }
+  .foot a { color: var(--accent); }
+  #map { height: 100%; background: #0a0f17; }
+  .leaflet-container { font-family: var(--ui); }
+  .empty { padding: var(--sp-5); color: var(--muted); font-size: 14px; }
+  @media (max-width: 760px) { .wrap { grid-template-columns: 1fr; grid-template-rows: auto 55vh; height: auto; } aside { border-right: 0; } .spots { max-height: 40vh; } #map { height: 55vh; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <aside>
+    <div class="head"><h1>Road hazards</h1><p>Spots where many crash units felt the same jolt. The more vehicles agree, the more certain the spot.</p></div>
+    <div class="controls">
+      <label class="f">City<select id="city"></select></label>
+      <label class="f">Reports from the last<select id="since"><option value="15">15 minutes</option><option value="60">hour</option><option value="1440" selected>24 hours</option></select></label>
+      <fieldset class="kinds" id="kinds"><legend>Show</legend>
+        <label style="--k:#f5b53d"><input type="checkbox" value="pothole" checked><i></i>Potholes</label>
+        <label style="--k:#a78bfa"><input type="checkbox" value="speed_breaker" checked><i></i>Speed breakers</label>
+        <label style="--k:#f2555a"><input type="checkbox" value="hard_braking" checked><i></i>Harsh braking</label>
+      </fieldset>
+    </div>
+    <div class="totals" id="totals"></div>
+    <ul class="spots" id="spots" aria-label="Spots, most reported first"></ul>
+    <div class="foot"><span>Harsh braking marks near misses: junctions where drivers keep stopping hard.</span><a id="geo" href="/api/hazards.geojson">Download for the road department (GeoJSON)</a><span>Fleet reports in this demo are SIMULATED.</span></div>
+  </aside>
+  <div id="map" role="region" aria-label="Map of reported road hazards"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/twin/common.js"></script>
+<script>
+(() => {
+  const esc = CG.esc, $ = (id) => document.getElementById(id);
+  const COL = { pothole: "#f5b53d", speed_breaker: "#a78bfa", hard_braking: "#f2555a" };
+  const NAME = { pothole: "Pothole", speed_breaker: "Unmarked speed breaker", hard_braking: "Harsh braking spot" };
+  const map = L.map("map", { zoomControl: true, attributionControl: true });
+  map.createPane("labels").style.zIndex = 350;
+  map.getPane("labels").style.pointerEvents = "none";
+  const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/";      // same base map as the control room
+  L.tileLayer(`${ESRI}World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 16, attribution: "Tiles © Esri, HERE, Garmin, © OpenStreetMap contributors" }).addTo(map);
+  L.tileLayer(`${ESRI}World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 16, pane: "labels" }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  let centers = {}, first = true, cells = [];
+
+  const kinds = () => [...$("kinds").querySelectorAll("input:checked")].map((i) => i.value);
+  const ago = (s) => s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+
+  async function load() {
+    const city = $("city").value || "", ks = kinds();
+    const q = new URLSearchParams({ since_min: $("since").value, kinds: ks.join(",") });
+    if (city) q.set("city", city);
+    let d;
+    try { d = await CG.api(`/api/hazards?${q}`); } catch (e) { $("spots").innerHTML = `<li class="empty">${esc(e.message || e)}</li>`; return; }
+    centers = d.centers;
+    if (!$("city").options.length) {
+      $("city").innerHTML = d.cities.map((c) => `<option>${esc(c)}</option>`).join("");
+      $("city").value = d.cities[0];
+      return load();
+    }
+    if (first) { map.setView(centers[$("city").value], 13); first = false; }
+    $("geo").href = `/api/hazards.geojson?city=${encodeURIComponent($("city").value)}`;
+    cells = d.cells;
+    $("totals").innerHTML = ["pothole", "speed_breaker", "hard_braking"].map((k) =>
+      `<div><b style="color:${COL[k]}">${d.totals[k] ?? 0}</b><span>${esc(NAME[k].toLowerCase())} reports</span></div>`).join("");
+    layer.clearLayers();
+    cells.forEach((c, i) => {
+      const r = 6 + Math.sqrt(c.n) * 3.2;
+      const m = L.circleMarker([c.lat, c.lon], { radius: r, color: COL[c.kind], weight: c.units >= 3 ? 2 : 1, fillColor: COL[c.kind],
+        fillOpacity: c.units >= 3 ? .55 : .25, dashArray: c.units >= 3 ? null : "3 3" }).addTo(layer);
+      m.bindTooltip(`<b>${esc(NAME[c.kind])}</b><br>${c.n} reports from ${c.units} vehicle${c.units === 1 ? "" : "s"} (${esc(c.confidence)})<br>last ${esc(ago(c.age_s))}`);
+      c._m = m;
+    });
+    $("spots").innerHTML = cells.length ? cells.slice(0, 60).map((c, i) => `<li><button type="button" data-i="${i}" style="--k:${COL[c.kind]}"><i></i>
+        <span><span class="t">${esc(NAME[c.kind])}</span><br><span class="s">${c.units} vehicle${c.units === 1 ? "" : "s"}, ${esc(c.confidence)}, last ${esc(ago(c.age_s))}</span></span>
+        <span class="n">${c.n}</span></button></li>`).join("")
+      : `<li class="empty">No reports in this window yet. Simulated vehicles report spots as they drive over them; try a longer window.</li>`;
+  }
+
+  $("spots").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-i]");
+    if (!b) return;
+    const c = cells[+b.dataset.i];
+    map.flyTo([c.lat, c.lon], 16, { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : .6 });
+    c._m && c._m.openTooltip();
+  });
+  $("city").addEventListener("change", () => { map.setView(centers[$("city").value], 13); load(); });
+  $("since").addEventListener("change", load);
+  $("kinds").addEventListener("change", load);
+  load();
+  setInterval(load, 10000);
+})();
+</script>
+</body>
+</html>

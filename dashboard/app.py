@@ -45,6 +45,7 @@ from crashsense.sms import decode_sms  # noqa: E402
 
 from . import fleet, routing  # noqa: E402
 from . import notify as notify_mod  # noqa: E402
+from . import pages as pages_mod  # noqa: E402
 from . import security  # noqa: E402
 from .recordings import RecordingStore  # noqa: E402
 from .store import IncidentStore  # noqa: E402
@@ -521,6 +522,40 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     app.state.ingest = lambda payload: view(upsert(payload, "http"))
     app.state.ingest_sms = lambda text: ingest_sms(text)
     vboards = vboard_mod.attach(app, twin.world)
+
+    def bystander(dev: str, lat: float, lon: float, acc: float | None) -> dict:
+        """Alert-path side of a bystander report: fill a missing location, or open a new incident."""
+        open_inc = [i for i in incidents.values() if i.get("device_id") == dev and i["status"] not in DONE]
+        acc_txt = f"±{round(acc or 50)} m"
+        if open_inc:
+            inc = open_inc[-1]
+            eid = inc["event_id"]
+            if has_loc(inc):
+                emit("bystander", f"Bystander at the scene confirmed the crash ({acc_txt})", eid)
+                return {"result": "confirmed", "incident": eid, "dispatched": bool(inc["unit"]),
+                        "message": "Thank you. The control room already has this crash and its location."}
+            inc.update(lat=round(lat, 6), lon=round(lon, 6), gps_fix=True, location_source="bystander phone")
+            emit("bystander", f"Bystander shared the scene location ({acc_txt}) from the QR sticker", eid)
+            inc["recommendation"] = recommend(inc, hospitals)
+            if settings["auto_dispatch"] and inc.get("severity") != "GREEN" and not inc["unit"]:
+                offer(inc, clock())
+            persist()
+            return {"result": "attached", "incident": eid, "dispatched": bool(inc["unit"] or inc["offer_unit"]),
+                    "message": "Thank you. Your location was added to the alert from this vehicle. "
+                               "An ambulance is being sent."}
+        now = time.time()
+        payload = {"v": 1, "event_id": pages_mod.bystander_event_id(dev, now), "device_id": dev,
+                   "ts_utc": _now(), "epoch": int(now), "trigger": "bystander", "vehicle_type": "unknown",
+                   "lat": round(lat, 6), "lon": round(lon, 6), "gps_fix": True, "severity": "YELLOW",
+                   "flags": ["bystander_report"], "location_source": "bystander phone",
+                   "severity_note": "reported by a bystander; no crash data from the unit"}
+        inc = upsert(payload, "http")
+        return {"result": "new", "incident": inc["event_id"], "dispatched": bool(inc["unit"] or inc["offer_unit"]),
+                "message": "Thank you. The control room got your report and location. Call 112 as well if "
+                           "anyone is badly hurt."}
+
+    app.state.bystander = bystander
+    pages_mod.attach(app, twin.world, notifier.public_url)
 
     @app.post("/api/incidents")
     async def post_incident(request: Request, payload: dict = Body(...)):

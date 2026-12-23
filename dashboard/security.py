@@ -19,7 +19,10 @@ Three kinds of caller:
   crews      /crew/<uid>?ck=<crew key> and the API calls that page makes. The key is printed by
              `python -m dashboard.security crew-links` and is bound to one unit.
 
-  public     /static, /track/<id>?k=<token> (relatives, token per incident), /api/hospitals, /api/meta, /login.
+  hospitals  /hospital/<id>?hk=<key>: read-only inbound screen for one emergency department.
+
+  public     /static, /track/<id>?k=<token> (relatives, token per incident), /api/hospitals, /api/meta, /login,
+             /b/<device> and POST /api/bystander/<device> (the QR sticker; rate limited).
 """
 from __future__ import annotations
 
@@ -41,10 +44,12 @@ COOKIE = "cg_op"
 SESSION_S = 12 * 3600
 REPLAY_WINDOW_S = 300
 DEVICE_ROUTES = {("POST", "/api/incidents"), ("POST", "/api/sms"), ("POST", "/api/telemetry")}
-PUBLIC_PREFIXES = ("/static/", "/track/", "/api/track/", "/login", "/logout", "/favicon")
+PUBLIC_PREFIXES = ("/static/", "/track/", "/api/track/", "/login", "/logout", "/favicon",
+                   "/b/", "/api/bystander/")      # bystanders at a crash must never need an account
 PUBLIC_EXACT = {"/api/hospitals", "/api/meta", "/api/auth"}
 _CREW_UNIT = re.compile(r"^/(?:crew|api/units)/([^/]+)")
 _CREW_READ = re.compile(r"^/api/(?:fleet|stream|incidents/[^/]+)$")
+_HOSPITAL = re.compile(r"^/(?:hospital|api/hospital)/([^/]+)")
 
 
 def _sign(key: bytes, msg: str) -> str:
@@ -107,6 +112,12 @@ class Policy:
 
     def crew_ok(self, uid: str | None, key: str | None) -> bool:
         return bool(uid and key and hmac.compare_digest(key, self.crew_key(uid)))
+
+    def hospital_key(self, hid: str) -> str:
+        return _sign(self.secret, f"hospital:{hid}")[:20]
+
+    def hospital_ok(self, hid: str | None, key: str | None) -> bool:
+        return bool(hid and key and hmac.compare_digest(key, self.hospital_key(hid)))
 
     def crew_any(self, key: str | None, units: list[str]) -> bool:
         return bool(key) and any(self.crew_ok(u, key) for u in units)
@@ -218,6 +229,10 @@ class AuthMiddleware:
         if ck and ((m and p.crew_ok(urllib.parse.unquote(m.group(1)), ck)) or
                    (method == "GET" and _CREW_READ.match(path) and p.crew_any(ck, self.units()))):
             scope["state"]["crew"] = True
+            return await self.app(scope, receive, send)
+        hk = (query.get("hk") or [None])[0]
+        hm = _HOSPITAL.match(path)
+        if hk and hm and method == "GET" and p.hospital_ok(urllib.parse.unquote(hm.group(1)), hk):
             return await self.app(scope, receive, send)
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 4401})
