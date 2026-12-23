@@ -11,9 +11,13 @@ import zlib
 PAYLOAD_VERSION = 1
 
 
-def event_id(device_id: str, epoch_s: int) -> str:
-    """8 hex chars, same on device and server: crc32("<device_id>:<epoch_s>")."""
-    return f"{zlib.crc32(f'{device_id}:{int(epoch_s)}'.encode()):08x}"
+def event_id(device_id: str, epoch_s: int, boot: int | None = None, seq: int | None = None) -> str:
+    """8 hex chars, same on device and server: crc32("<device_id>:<epoch_s>").
+
+    With boot and seq (firmware >= 0.4): crc32("<device_id>:<epoch_s>:b<boot>:s<seq>"), unique even when the
+    clock is only seconds since power-on. Mirrors cs::makeEventIdEx."""
+    key = f"{device_id}:{int(epoch_s)}" if boot is None else f"{device_id}:{int(epoch_s)}:b{int(boot)}:s{int(seq or 0)}"
+    return f"{zlib.crc32(key.encode()):08x}"
 
 
 def round_half_up(x: float) -> int:
@@ -22,12 +26,12 @@ def round_half_up(x: float) -> int:
     return int(math.floor(x + 0.5))
 
 
-def build_payload(alert, device_id: str, epoch_s: int) -> dict:
+def build_payload(alert, device_id: str, epoch_s: int, boot: int | None = None, seq: int | None = None) -> dict:
     d = alert.data
     ts = _dt.datetime.fromtimestamp(int(epoch_s), _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "v": PAYLOAD_VERSION,
-        "event_id": event_id(device_id, epoch_s),
+        "event_id": event_id(device_id, epoch_s, boot, seq),
         "device_id": device_id,
         "ts_utc": ts,
         "epoch": int(epoch_s),

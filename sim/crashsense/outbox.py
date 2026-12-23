@@ -13,7 +13,7 @@ from .sms import encode_sms
 
 BACKOFF_S = (5.0, 10.0, 20.0, 40.0, 60.0)
 HTTP_FAILS_BEFORE_SMS = 2
-MAX_HTTP_ATTEMPTS = 60  # ~1 hour at the 60 s cap
+MAX_HTTP_ATTEMPTS = 1440  # ~24 h at the 60 s cap (firmware: same)
 
 
 def _backoff(n_fail: int) -> float:

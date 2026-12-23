@@ -126,3 +126,16 @@ def test_twin_routes():
         assert c.get("/api/twin/incidents/INC-99999").status_code == 404
         s = c.post("/api/twin/settings", json={"crash_interval_s": 1, "paused": True}).json()
         assert s["crash_interval_s"] == 2.0 and s["paused"] is True
+
+
+def test_firmware_04_onboard_detector_drives_the_incident(world):
+    body = {"device_id": "CG-ABC123", "detector": "onboard", "fs": 100,
+            "samples": [[0, 0, 1, 0, 0, 0]] * 50, "state": "IDLE"}
+    world.telemetry(body)
+    win = {"fs": 100, "accel_g": [[0, 0, 1]] * 200, "gyro_dps": [[0, 0, 0]] * 200}
+    r = world.telemetry({**body, "events": ["pre_alert"], "window": win, "profile": "car"})
+    inc = world.incidents[r["incident"]]
+    assert inc["status"] == "cancel_window" and inc["_deadline"] is None     # the board times the window
+    assert inc["location"]["lat"] is None                                    # no GPS block: no invented fix
+    world.telemetry({**body, "events": ["alert"]})
+    assert inc["status"] not in ("cancel_window", "detected")

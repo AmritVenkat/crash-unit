@@ -258,14 +258,15 @@ class World:
         gps = unit.sensors["gps"].read()
         gf = gps["fields"]
         trusted = gf.get("lat") is not None
-        if unit.kind == "vboard" and gps["source"] != X.VBOARD:     # board sent no position: do not invent one
-            gps, gf, trusted = {"source": X.VBOARD}, {}, False
+        board_driven = unit.kind == "vboard" or getattr(unit, "board_driven", False)
+        if board_driven and gps["source"] == X.SIM:      # the board sent no position: do not invent one
+            gps, gf, trusted = {"source": X.VBOARD if unit.kind == "vboard" else X.LIVE}, {}, False
         loc = {"lat": gf.get("lat") if trusted else gf.get("last_known_lat", unit.lat),
                "lon": gf.get("lon") if trusted else gf.get("last_known_lon", unit.lon),
                "heading_deg": gf.get("heading_deg"), "speed_kmh": gf.get("speed_kmh"), "fix": gf.get("fix"),
                "trusted": trusted, "gps_fix": trusted, "source": gps["source"],
                "note": "live fix" if trusted else f"no fix (tunnel): last known position, {gf.get('last_fix_age_s')} s old"}
-        if unit.kind == "vboard" and not trusted and not gf:
+        if board_driven and not trusted and not gf:
             loc.update(lat=None, lon=None, note="board has no location source (no GPS, no phone): call back to get it")
         iid = f"INC-{next(self._ids):05d}"
         imu_src = window.get("source", source)
@@ -606,7 +607,8 @@ class World:
         u = self.hardware_unit(did, body)
         was_live = u.connected
         u.tel.update(body)
-        if u.kind == "vboard":
+        if u.kind == "vboard" or body.get("detector") == "onboard":   # firmware >= 0.4 runs the detector itself
+            u.board_driven = True
             return self._vboard_telemetry(u, body, was_live)
         fs = int(body.get("fs") or 100)
         samples = body.get("samples")
@@ -660,16 +662,18 @@ class World:
         for ev in events:
             if ev in ("pre_alert", "sos") and not u.incident_id:
                 w = dict(body.get("window") or self._hw_window(u, int(body.get("fs") or 100)))
-                w["source"] = X.VBOARD
+                src = X.VBOARD if u.kind == "vboard" else X.LIVE
+                w["source"] = src
                 self._hw_context(u, w)
-                inc = self.create_incident(u, w, "manual" if ev == "sos" else "auto", X.VBOARD,
+                inc = self.create_incident(u, w, "manual" if ev == "sos" else "auto", src,
                                            truth=body.get("scenario"), board_cancel_s=15.0)
                 inc["vehicle_type"] = body.get("profile")
                 if ev == "sos" and inc["status"] == "alert" and not inc.get("ambulance_id"):
                     self._dispatch(inc)
                 result = inc["id"]
             elif ev == "cancelled" and u.incident_id:
-                if self.cancel_unit(u, "occupant: CANCEL on the virtual board"):
+                if self.cancel_unit(u, "occupant: CANCEL on the virtual board" if u.kind == "vboard"
+                                    else "occupant: CANCEL button (LIVE HARDWARE, virtual board protocol)"):
                     result = "cancelled"
             elif ev == "alert" and u.incident_id:
                 inc = self.incidents.get(u.incident_id)

@@ -15,3 +15,4 @@
 #define CS_WIFI_SSID "YOUR-WIFI"
 #define CS_WIFI_PASS "YOUR-WIFI-PASSWORD"
 #define CS_SMS_SIM_URL "http://YOUR-SERVER:8000/api/sms"  // SIMULATED SMS gateway on the dashboard
+#define CS_TELEMETRY_URL "http://YOUR-SERVER:8000/api/telemetry"  // starter heartbeat (twin, /lab)

@@ -124,3 +124,12 @@ def test_outbox_sms_retried_when_no_network():
     for t in range(300):
         ob.tick(float(t), http, sms)
     assert len(sms.calls) == 3  # 2 failures, then success, then stop
+
+
+def test_event_id_with_boot_and_seq_is_unique_without_a_clock():
+    # firmware 0.4: uptime 12 s after two different power-ons must not collide
+    a = event_id("CG-1A2B3C", 12, boot=7, seq=1)
+    b = event_id("CG-1A2B3C", 12, boot=8, seq=1)
+    c = event_id("CG-1A2B3C", 12, boot=7, seq=2)
+    assert len({a, b, c}) == 3
+    assert event_id("CG-1A2B3C", 12) == event_id("CG-1A2B3C", 12, boot=None)   # old form unchanged

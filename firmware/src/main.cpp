@@ -1,7 +1,17 @@
-// ESP32 main loop: sensors -> detector -> buzzer/LED/buttons -> outbox (HTTP, SMS fallback).
-// BUILDS (pio run -e esp32dev) but is UNTESTED ON REAL HARDWARE until the team bench-tests it.
+// ESP32 firmware v0.4: sensors -> detector -> buzzer/LED/buttons on the loop task (core 1);
+// outbox (HTTP, SMS fallback) and heartbeat telemetry on a separate comms task (core 0).
+// - comms never block detection: alerts go to the comms task through a FreeRTOS queue
+// - the outbox is saved in NVS (flash) so queued alerts survive a reset or a power cut
+// - event ids stay unique without a clock: crc32(device:epoch:boot:seq), boot counted in NVS
+// - device id from the chip's MAC when device_config.h still has the placeholder
+// - I2C failures are counted, the bus is re-initialised and the fault is reported
+// - task watchdog on the detector loop (8 s, panics and reboots)
+// BUILDS (pio run -e esp32dev / -e starter) but is UNTESTED ON REAL HARDWARE until the team bench-tests it.
 #ifdef CS_ESP32
 #include <Arduino.h>
+#include <Preferences.h>
+#include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <TinyGPS++.h>
 #include <Wire.h>
 #include <esp_timer.h>
@@ -25,14 +35,37 @@
 
 using namespace cs;
 
+#define CS_FW_VERSION "cs-fw 0.4.0"
+#ifndef CS_TELEMETRY_URL
+#define CS_TELEMETRY_URL "http://YOUR-SERVER:8000/api/telemetry"   // add it to device_config.h
+#endif
+
 static Detector det(CS_PROFILE);  // ~80 KB incl. pre-crash buffers: static, not on the stack
-static Outbox outbox;
+static Outbox outbox;             // owned by the comms task only
+static QueueHandle_t alert_q;     // loop task -> comms task
+static Preferences prefs;
+static char dev_id[24];
+static uint32_t boot_count = 0, alert_seq = 0;
+static volatile uint32_t i2c_err_total = 0;
+static uint32_t i2c_err_run = 0;
+static volatile bool sensor_fault = false;
+static volatile uint8_t ev_bits = 0;   // telemetry events since the last heartbeat
+enum : uint8_t { EV_PRE = 1, EV_CANCEL = 2, EV_ALERT = 4, EV_SOS = 8, EV_QUEUE_FULL = 16 };
+static volatile bool btn_cancel = false, btn_sos = false;
+static volatile int det_state = 0;     // 0 idle, 1 checking, 2 cancel window, 3 alert sent, 4 cancelled
+static volatile int outbox_pending = 0;
+// last ~1 s of samples at 100 Hz for the heartbeat (written by the loop, read by comms under a spinlock)
+static portMUX_TYPE tel_mux = portMUX_INITIALIZER_UNLOCKED;
+static constexpr int TEL_N = 100;
+static float (*tel_buf)[6] = nullptr;   // heap: static DRAM is tight with Wi-Fi + HTTP on the starter build
+static uint8_t* nvs_blob = nullptr;     // heap, shared by boot restore and comms saves (never at the same time)
+static int tel_w = 0, tel_count = 0;
+static bool tel_odd = false;
 static TinyGPSPlus gps;
 static bool hg_ok = false, mpu_ok = false;
 static Vec3 hg_sum{0, 0, 0};
 static int hg_n = 0;
 static int64_t next_tick_us = 0, next_hg_us = 0;
-static double last_comms_s = 0;
 static bool buzzing = false;
 static uint32_t sos_down_ms = 0;
 static bool cancel_prev = true;
@@ -116,12 +149,16 @@ static void handle(const Event& e) {
   switch (e.kind) {
     case Kind::PRE_ALERT:
       buzzing = true;
+      ev_bits |= EV_PRE;
+      det_state = 2;
       Serial.printf("[%.2f] PRE_ALERT %s - press CANCEL within 15 s\n", e.t, severityName(e.severity));
       break;
     case Kind::CANCELLED:
       buzzing = false;
       digitalWrite(PIN_BUZZER, LOW);
       digitalWrite(PIN_LED, LOW);
+      ev_bits |= EV_CANCEL;
+      det_state = 4;
       Serial.printf("[%.2f] CANCELLED\n", e.t);
       break;
     case Kind::ALERT: {
@@ -132,13 +169,130 @@ static void handle(const Event& e) {
 #if defined(CS_STARTER) && !defined(CS_WOKWI)
       if (!epoch && time(nullptr) > 1700000000) epoch = (long)time(nullptr);  // NTP over Wi-Fi
 #endif
-      AlertMsg m = makeAlertMsg(e, CS_PROFILE, CS_DEVICE_ID, epoch ? epoch : (long)e.t);
-      outbox.enqueue(m, e.t);
+      AlertMsg m = makeAlertMsg(e, CS_PROFILE, dev_id, epoch ? epoch : (long)e.t, boot_count, ++alert_seq);
+      ev_bits |= e.data.manual_trigger ? (EV_ALERT | EV_SOS) : EV_ALERT;
+      det_state = 3;
+      if (xQueueSend(alert_q, &m, 0) != pdTRUE) {   // never block the detector
+        ev_bits |= EV_QUEUE_FULL;
+        Serial.printf("[%.2f] ALERT NOT QUEUED: comms queue full\n", e.t);
+      }
       char sms[170];
       encodeSms(m, sms, sizeof sms);
       Serial.printf("[%.2f] ALERT %s queued: %s\n", e.t, severityName(e.severity), sms);
       break;
     }
+  }
+}
+
+// ---------------------------------------------------------------- comms task (core 0)
+static void saveOutbox() {
+  const size_t n = outbox.blobSize();
+  outbox.saveBlob(nvs_blob);
+  prefs.putBytes("outbox", nvs_blob, n);
+}
+
+static const char* resetReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_TASK_WDT: case ESP_RST_INT_WDT: case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    default: return "other";
+  }
+}
+
+#if defined(CS_STARTER) && !defined(CS_WOKWI)
+// Heartbeat for the dashboard's /api/telemetry (twin): samples, buttons, state, health. Starter build only;
+// over 4G this would cost data every second, so the modem build sends alerts only.
+static void sendTelemetry() {
+  static float (*snap)[6] = (float (*)[6])malloc(sizeof(float) * 6 * TEL_N);
+  int n;
+  portENTER_CRITICAL(&tel_mux);
+  n = tel_count;
+  for (int i = 0; i < n; i++) {
+    const int k = (tel_w - n + i + TEL_N) % TEL_N;
+    for (int j = 0; j < 6; j++) snap[i][j] = tel_buf[k][j];
+  }
+  tel_count = 0;
+  portEXIT_CRITICAL(&tel_mux);
+  static const char* STATES[] = {"IDLE", "CHECKING", "CANCEL_WINDOW", "ALERT_SENT", "CANCELLED"};
+  String b;
+  b.reserve(5200);
+  b += "{\"device_id\":\""; b += dev_id; b += "\",\"fw\":\"" CS_FW_VERSION "\",\"detector\":\"onboard\",\"fs\":100,";
+  b += "\"profile\":\""; b += PROFILES[CS_PROFILE].name; b += "\",\"state\":\""; b += STATES[det_state]; b += "\",";
+  b += "\"mpu_ok\":"; b += mpu_ok ? "true" : "false";
+  b += ",\"sensor_fault\":"; b += sensor_fault ? "true" : "false";
+  b += ",\"i2c_errors\":"; b += i2c_err_total;
+  b += ",\"boot\":"; b += boot_count; b += ",\"reset_reason\":\""; b += resetReason(); b += "\"";
+  b += ",\"outbox_pending\":"; b += outbox_pending;
+  b += ",\"buttons\":{\"cancel\":"; b += btn_cancel ? "true" : "false"; b += ",\"sos\":"; b += btn_sos ? "true" : "false"; b += "}";
+  b += ",\"led\":"; b += digitalRead(PIN_LED) ? "true" : "false";
+  b += ",\"buzzer\":"; b += buzzing ? "true" : "false";
+  const uint8_t ev = ev_bits;
+  ev_bits = 0;
+  b += ",\"events\":[";
+  bool first = true;
+  const struct { uint8_t bit; const char* name; } EVN[] = {{EV_PRE, "pre_alert"}, {EV_CANCEL, "cancelled"}, {EV_ALERT, "alert"},
+                                                          {EV_SOS, "sos"}, {EV_QUEUE_FULL, "queue_full"}};
+  for (auto& e : EVN) if (ev & e.bit) { b += first ? "\"" : ",\""; b += e.name; b += "\""; first = false; }
+  b += "],\"samples\":[";
+  char tmp[80];
+  for (int i = 0; i < n; i++) {
+    snprintf(tmp, sizeof tmp, "%s[%.3f,%.3f,%.3f,%.1f,%.1f,%.1f]", i ? "," : "", snap[i][0], snap[i][1], snap[i][2],
+             snap[i][3], snap[i][4], snap[i][5]);
+    b += tmp;
+  }
+  b += "]}";
+  postTo(CS_TELEMETRY_URL, b);
+}
+#endif
+
+static void commsTask(void*) {
+  AlertMsg m;
+  double last_tick = 0, last_tel = 0;
+  for (;;) {
+    while (xQueueReceive(alert_q, &m, 0) == pdTRUE) {
+      if (!outbox.enqueue(m, nowS())) {
+        ev_bits |= EV_QUEUE_FULL;   // full or duplicate: the LED pattern and telemetry say so
+        Serial.println("[comms] outbox refused an alert (full or duplicate)");
+      }
+    }
+    const double t = nowS();
+    if (outbox.pending() && t - last_tick >= 1.0) {
+      last_tick = t;
+      outbox.tick(t, sendHttp, sendSms);   // blocking I/O lives here, never on the detector loop
+    }
+    outbox_pending = outbox.pending();
+    if (outbox.takeDirty()) saveOutbox();
+#if defined(CS_STARTER) && !defined(CS_WOKWI)
+    if (t - last_tel >= 1.0) {
+      last_tel = t;
+      sendTelemetry();
+    }
+#else
+    (void)last_tel;
+#endif
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+static void initIdentity() {
+  prefs.begin("crashguard", false);
+  boot_count = prefs.getUInt("boot", 0) + 1;
+  prefs.putUInt("boot", boot_count);
+  if (strcmp(CS_DEVICE_ID, "CU-0001") == 0) {   // placeholder: derive a unique id from the chip's MAC
+    const uint64_t mac = ESP.getEfuseMac();
+    snprintf(dev_id, sizeof dev_id, "CG-%06lX", (unsigned long)((mac >> 24) & 0xFFFFFF));
+  } else {
+    snprintf(dev_id, sizeof dev_id, "%s", CS_DEVICE_ID);
+  }
+  tel_buf = (float (*)[6])calloc(TEL_N, sizeof(float) * 6);
+  nvs_blob = (uint8_t*)malloc(outbox.blobSize());
+  const size_t n = prefs.getBytesLength("outbox");
+  if (n && n == outbox.blobSize() && prefs.getBytes("outbox", nvs_blob, n) == n && outbox.restoreBlob(nvs_blob, n)) {
+    Serial.printf("restored %d queued alert(s) from flash\n", outbox.pending());
   }
 }
 
@@ -149,6 +303,8 @@ void setup() {
   pinMode(PIN_BTN_CANCEL, INPUT_PULLUP);
   pinMode(PIN_BTN_SOS, INPUT_PULLUP);
   analogSetAttenuation(ADC_11db);
+  initIdentity();
+  alert_q = xQueueCreate(Outbox::CAP, sizeof(AlertMsg));
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_HZ);
   mpu_ok = hw::mpuBegin();
 #if defined(CS_WOKWI)
@@ -173,21 +329,39 @@ void setup() {
   Serial2.begin(GPS_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
   bool modem_ok = hw::modemBegin();
 #endif
-  Serial.printf("crash unit %s profile=%s mpu=%d adxl=%d modem=%d\n", CS_DEVICE_ID, PROFILES[CS_PROFILE].name,
-                mpu_ok, hg_ok, modem_ok);
-  if (!mpu_ok) {
-    // Fault: fast LED blink forever. Without the MPU6050 the unit cannot detect anything.
-    for (;;) {
-      digitalWrite(PIN_LED, !digitalRead(PIN_LED));
-      delay(100);
-    }
-  }
+  Serial.printf("%s unit %s boot=%lu reset=%s profile=%s mpu=%d adxl=%d modem=%d\n", CS_FW_VERSION, dev_id,
+                (unsigned long)boot_count, resetReason(), PROFILES[CS_PROFILE].name, mpu_ok, hg_ok, modem_ok);
+  xTaskCreatePinnedToCore(commsTask, "comms", 8192, nullptr, 1, nullptr, 0);
+  // detector loop must check in every 8 s, else reboot (IDF 5 API; the core may have started the WDT already)
+  esp_task_wdt_config_t wdt = {};
+  wdt.timeout_ms = 8000;
+  wdt.idle_core_mask = 0;
+  wdt.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&wdt) != ESP_OK) esp_task_wdt_init(&wdt);
+  esp_task_wdt_add(nullptr);
   next_tick_us = next_hg_us = esp_timer_get_time();
 }
 
+static void recoverI2c() {
+  Wire.end();
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_HZ);
+  mpu_ok = hw::mpuBegin();
+  sensor_fault = !mpu_ok;
+  i2c_err_run = 0;
+  Serial.printf("[i2c] bus re-initialised, mpu=%d\n", mpu_ok);
+}
+
 void loop() {
+  esp_task_wdt_reset();
   while (Serial2.available()) gps.encode(Serial2.read());
   const int64_t now_us = esp_timer_get_time();
+  if (!mpu_ok) {   // no sensor: blink fast, keep reporting (comms task), retry every 5 s
+    static uint32_t last_try = 0;
+    digitalWrite(PIN_LED, (millis() / 100) % 2);
+    if (millis() - last_try > 5000) { last_try = millis(); recoverI2c(); }
+    if (!mpu_ok) { delay(5); return; }
+    next_tick_us = next_hg_us = esp_timer_get_time();
+  }
 
   if (hg_ok && now_us >= next_hg_us) {  // ADXL375 at 800 Hz, averaged per 5 ms tick
     Vec3 a;
@@ -201,7 +375,21 @@ void loop() {
   if (now_us >= next_tick_us) {  // 200 Hz detector tick
     next_tick_us += 5000;
     Vec3 a, g;
-    if (!hw::mpuRead(&a, &g)) return;
+    if (!hw::mpuRead(&a, &g)) {
+      i2c_err_total++;
+      if (++i2c_err_run >= 20) { sensor_fault = true; recoverI2c(); }   // 100 ms of failed reads
+      return;
+    }
+    i2c_err_run = 0;
+    tel_odd = !tel_odd;
+    if (tel_odd) {   // 200 Hz -> 100 Hz for the heartbeat
+      portENTER_CRITICAL(&tel_mux);
+      float* r = tel_buf[tel_w];
+      r[0] = a.x; r[1] = a.y; r[2] = a.z; r[3] = g.x; r[4] = g.y; r[5] = g.z;
+      tel_w = (tel_w + 1) % TEL_N;
+      if (tel_count < TEL_N) tel_count++;
+      portEXIT_CRITICAL(&tel_mux);
+    }
     Vec3 hg = hg_n ? Vec3{hg_sum.x / hg_n, hg_sum.y / hg_n, hg_sum.z / hg_n} : a;
 #ifdef CS_WOKWI
     while (Serial.available()) {
@@ -233,6 +421,8 @@ void loop() {
     int n = 0;
     // Buttons (active low). Cancel: press. SOS: hold 2 s (ASSUMPTION: avoids accidental SOS).
     const bool cancel_now = digitalRead(PIN_BTN_CANCEL);
+    btn_cancel = !cancel_now;
+    btn_sos = !digitalRead(PIN_BTN_SOS);
     if (cancel_prev && !cancel_now) n += det.pressCancel(s.t, ev + n);
     cancel_prev = cancel_now;
     if (!digitalRead(PIN_BTN_SOS)) {
@@ -246,6 +436,8 @@ void loop() {
     }
     n += det.step(s, ev + n);
     for (int i = 0; i < n; i++) handle(ev[i]);
+    if (det_state == 0 && det.state != State::IDLE) det_state = 1;
+    if ((det_state == 3 || det_state == 4) && det.state == State::IDLE) det_state = 0;
     if (buzzing) {  // 2 Hz beep + blink during the cancel window
       const bool on = ((now_us / 250000) % 2) == 0;
       digitalWrite(PIN_BUZZER, on);
@@ -253,13 +445,5 @@ void loop() {
     }
   }
 
-  // Comms are blocking (seconds). They run only when something is queued, which is after
-  // the alert has latched, so detection is not needed meanwhile. See docs/ASSUMPTIONS.md.
-  const double t = nowS();
-  if (outbox.pending() && t - last_comms_s >= 1.0) {
-    last_comms_s = t;
-    outbox.tick(t, sendHttp, sendSms);
-    next_tick_us = next_hg_us = esp_timer_get_time();  // resync after blocking I/O
-  }
 }
 #endif

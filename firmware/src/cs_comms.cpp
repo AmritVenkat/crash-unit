@@ -11,7 +11,7 @@ namespace cs {
 
 static const double BACKOFF_S[] = {5.0, 10.0, 20.0, 40.0, 60.0};
 static const int HTTP_FAILS_BEFORE_SMS = 2;
-static const int MAX_HTTP_ATTEMPTS = 60;
+static const int MAX_HTTP_ATTEMPTS = 1440;  // ~24 h at the 60 s cap
 
 static double backoff(int n_fail) {
   int i = n_fail - 1;
@@ -43,6 +43,12 @@ void makeEventId(const char* device_id, long epoch, char out[9]) {
   std::snprintf(out, 9, "%08lx", (unsigned long)crc32((const uint8_t*)buf, (size_t)n));
 }
 
+void makeEventIdEx(const char* device_id, long epoch, uint32_t boot, uint32_t seq, char out[9]) {
+  char buf[64];
+  int n = std::snprintf(buf, sizeof buf, "%s:%ld:b%lu:s%lu", device_id, epoch, (unsigned long)boot, (unsigned long)seq);
+  std::snprintf(out, 9, "%08lx", (unsigned long)crc32((const uint8_t*)buf, (size_t)n));
+}
+
 // Python round(x, nd) on the decimal text, then back to double (matches payload.py).
 static double roundText(double x, int nd) {
   char b[48];
@@ -61,6 +67,13 @@ AlertMsg makeAlertMsg(const Event& alert, ProfileId profile, const char* device_
   m.profile = profile;
   m.severity = alert.severity;
   m.d = alert.data;
+  return m;
+}
+
+AlertMsg makeAlertMsg(const Event& alert, ProfileId profile, const char* device_id, long epoch, uint32_t boot,
+                      uint32_t seq) {
+  AlertMsg m = makeAlertMsg(alert, profile, device_id, epoch);
+  makeEventIdEx(device_id, epoch, boot, seq, m.event_id);
   return m;
 }
 
@@ -142,10 +155,25 @@ bool Outbox::enqueue(const AlertMsg& m, double now) {
       it.msg = m;
       it.http_due = now;
       it.sms_due = now;
+      dirty_ = true;
       return true;
     }
   }
-  return false;  // queue full (4 undelivered alerts) - caller should log
+  return false;  // queue full (CAP undelivered alerts) - caller must signal it
+}
+
+void Outbox::saveBlob(void* out) const { std::memcpy(out, items_, sizeof items_); }
+
+bool Outbox::restoreBlob(const void* in, size_t n) {
+  if (n != sizeof items_) return false;  // layout changed (new firmware): start empty
+  std::memcpy(items_, in, sizeof items_);
+  for (Item& it : items_) {
+    if (!it.used || it.done) continue;
+    it.http_due = it.sms_due = 0;
+    std::snprintf(seen_[n_seen_ % 16], 9, "%s", it.msg.event_id);
+    n_seen_++;
+  }
+  return true;
 }
 
 int Outbox::pending() const {
@@ -160,17 +188,19 @@ void Outbox::tick(double now, SendHttpFn http, SendSmsFn sms) {
     if (now >= it.http_due) {
       if (http(it.msg)) {
         it.done = true;
+        dirty_ = true;
         continue;
       }
       it.http_fail++;
       it.http_due = now + backoff(it.http_fail);
-      if (it.http_fail >= MAX_HTTP_ATTEMPTS) it.done = true;
+      if (it.http_fail >= MAX_HTTP_ATTEMPTS) { it.done = true; dirty_ = true; }
       if (it.http_fail == HTTP_FAILS_BEFORE_SMS) it.sms_due = now;
     }
     if (!it.sms_ok && it.http_fail >= HTTP_FAILS_BEFORE_SMS && now >= it.sms_due) {
       char text[170];
       if (encodeSms(it.msg, text, sizeof text) > 0 && sms(text)) {
         it.sms_ok = true;
+        dirty_ = true;
       } else {
         it.sms_fail++;
         it.sms_due = now + backoff(it.sms_fail);

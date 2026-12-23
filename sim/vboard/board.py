@@ -3,6 +3,7 @@
 It runs the same Python reference detector the firmware mirrors (sim/crashsense), the same outbox with
 SMS fallback, and builds the same alert payload. Gaps of the real starter build are kept on purpose:
 - no GPS: speed is unknown, so the speed gate fails open; no location; the clock is uptime
+  (event ids stay unique: firmware 0.4 adds the boot counter and alert number)
 - no backup cell: a 12 V cut kills the board and anything queued
 - starter "SMS" goes over the same link as HTTP, so it fails when the link is down
 Packets it would send are collected in `outgoing` (path, body); a transport delivers them.
@@ -89,6 +90,8 @@ class VirtualBoard:
         self._recent = []               # last 3 s of (acc, gyro) at FS for the incident window
         self.state = "IDLE"
         self.city = city
+        self.boot = int(self.rng.integers(1, 500))     # power-on counter the firmware keeps in flash
+        self._seq = 0
         self._ev_out: list[str] = []
         self._window = None
 
@@ -230,7 +233,8 @@ class VirtualBoard:
             o.flags = list(e.data["flags"])
             o.peak_g_seen = round(e.data["peak_g"], 1)
             o.dv_kmh = round(e.data["delta_v_kmh"], 1)
-            p = build_payload(e, self.device_id, self._epoch())
+            self._seq += 1
+            p = build_payload(e, self.device_id, self._epoch(), self.boot, self._seq)   # firmware 0.4 event id
             p["source"] = SOURCE
             o.event_id = p["event_id"]
             if not self.outbox.enqueue(p, self.t):
@@ -246,7 +250,8 @@ class VirtualBoard:
     def _telemetry(self, samples, d) -> dict:
         det_state = self.det.state
         fx = self._fix[0] if self._fix else None
-        body = {"device_id": self.device_id, "source": SOURCE, "fs": TELEMETRY_FS, "samples": samples,
+        body = {"device_id": self.device_id, "source": SOURCE, "detector": "onboard", "fw": "cs-fw 0.4.0 (virtual)",
+                "boot": self.boot, "fs": TELEMETRY_FS, "samples": samples,
                 "profile": self.sc.profile, "scenario": self.sc.id, "t": round(self.t, 2),
                 "state": det_state, "buttons": dict(self._buttons),
                 "led": det_state not in ("IDLE",), "buzzer": det_state == "CANCEL_WINDOW",
