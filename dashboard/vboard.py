@@ -47,6 +47,22 @@ class Manager:
         self.clients: dict[WebSocket, asyncio.Queue] = {}
         self._ids = itertools.count(1)
         self.rng = np.random.default_rng()
+        world.vboard_press = self.press
+
+    def press(self, bid: str, button: str) -> bool:
+        """Button press coming from the twin's pages, delivered to the board itself."""
+        rec = self.boards.get(bid)
+        if rec is None or rec["status"] != "running":
+            return False
+        b: VirtualBoard = rec["board"]
+        if button == "cancel":
+            if b.det.state != "CANCEL_WINDOW":
+                return False
+            b.press_cancel()
+        else:
+            b.press_sos()
+        # the board reports CANCELLED / ALERT in its next telemetry packet (within 0.1 s)
+        return True
 
     # ------------------------------------------------------------------ boards
     def running(self) -> list[dict]:

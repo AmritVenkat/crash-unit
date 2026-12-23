@@ -87,6 +87,7 @@
     if (!OPEN(inc.status)) { if (m) { layers.inc.removeLayer(m); mk.inc.delete(inc.id); } return; }
     const col = CG.SEV_COL[CG.sevClass(inc.severity_class)];
     const icon = L.divIcon({ className: "", html: `<div class="inc-mk ${inc.id === S.sel ? "sel" : ""}" style="--c:${inc.status === "cancel_window" ? "#f5b53d" : col}"><i></i></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
+    if (inc.location.lat == null) { if (m) { layers.inc.removeLayer(m); mk.inc.delete(inc.id); } return; }  // board had no location source
     if (!m) { m = L.marker([inc.location.lat, inc.location.lon], { icon, zIndexOffset: 1000 }).addTo(layers.inc); m.on("click", () => select(inc.id)); mk.inc.set(inc.id, m); }
     else m.setIcon(icon);
     m.bindTooltip(`<b>${inc.id}</b> ${CG.sevLabel(inc.severity_class)}, ${CG.statusLabel(inc.status).toLowerCase()}`);
@@ -95,7 +96,7 @@
   function drawRoute() {
     layers.route.clearLayers();
     const inc = S.sel && S.incidents.get(S.sel);
-    if (!inc || !OPEN(inc.status)) return;
+    if (!inc || !OPEN(inc.status) || inc.location.lat == null) return;
     const a = inc.ambulance_id && S.amb.get(inc.ambulance_id);
     const scene = [inc.location.lat, inc.location.lon];
     const h = inc.hospital_id && S.hosp.get(inc.hospital_id);
@@ -163,7 +164,7 @@
     renderDetail(true);
     for (const aid of [prevAmb, S.selDetail.ambulance_id]) { const a = aid && S.amb.get(aid); if (a) ambMarker(a); }
     drawRoute();
-    map.flyTo([inc.location.lat, inc.location.lon], Math.max(map.getZoom(), 12), { duration: .9 });
+    if (inc.location.lat != null) map.flyTo([inc.location.lat, inc.location.lon], Math.max(map.getZoom(), 12), { duration: .9 });
   }
 
   function focusHtml(d) {
@@ -233,9 +234,9 @@
       ${d.truth_label ? `<p class="truth">Simulated ground truth: ${esc(CG.pretty(d.truth_label))}</p>` : ""}`;
 
     const L0 = d.location;
-    $("d-fix").innerHTML = L0.trusted ? "GPS fix" : `<span style="color:var(--warn)">Last known position</span>`;
+    $("d-fix").innerHTML = L0.trusted ? "GPS fix" : (L0.lat == null ? `<span style="color:var(--crit)">LOCATION UNKNOWN</span>` : `<span style="color:var(--warn)">Last known position</span>`);
     $("d-loc").innerHTML = `
-      <div class="fact-row"><span class="k">Position</span><span class="v">${L0.lat.toFixed(5)}, ${L0.lon.toFixed(5)}</span></div>
+      <div class="fact-row"><span class="k">Position</span><span class="v">${L0.lat == null ? esc(L0.note || "unknown: call back to get the location") : `${L0.lat.toFixed(5)}, ${L0.lon.toFixed(5)}`}</span></div>
       <div class="fact-row"><span class="k">Heading, speed</span><span class="v">${L0.heading_deg ?? "–"}°, ${L0.speed_kmh ?? "–"} km/h</span></div>
       <div class="fact-row"><span class="k">Occupants</span><span class="v">${d.occupants}, ${Math.round(d.belts_frac * 100)}% belted</span></div>
       ${(d.notes || []).map((n) => `<div class="fact-row"><span class="k">Note</span><span class="v" style="font-family:var(--ui)">${esc(CG.unsim(n))}</span></div>`).join("")}`;
@@ -244,7 +245,7 @@
   }
 
   // ---- dispatcher override, false alarm, family contact
-  const near = (a, d) => Math.hypot(a.lat - d.location.lat, (a.lon - d.location.lon) * Math.cos(d.location.lat * Math.PI / 180)) * 111;
+  const near = (a, d) => d.location.lat == null ? 0 : Math.hypot(a.lat - d.location.lat, (a.lon - d.location.lon) * Math.cos(d.location.lat * Math.PI / 180)) * 111;
   function renderActions(d) {
     const card = $("d-act"), canAct = OPEN(d.status) && !["cancel_window", "detected"].includes(d.status);
     card.hidden = !canAct;

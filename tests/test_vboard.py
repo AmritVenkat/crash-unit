@@ -96,3 +96,44 @@ def test_dashboard_round_trip(tmp_path):
         assert incs and incs[0]["unit_kind"] == "vboard" and incs[0]["status"] not in ("cancel_window", "detected")
         assert incs[0]["trigger_source"] == "VIRTUAL BOARD"
         assert any(i.get("device_id") == b["id"] for i in c.get("/api/incidents").json())
+
+
+def _app_world():
+    w = World(seed=3)
+    w.set_paused(True)
+    app = create_app(background=False, twin_world=w, router=lambda pts, fetch=None: {"source": "none", "points": pts})
+    return app, w
+
+
+def _run(m, seconds):
+    for _ in range(int(seconds / 0.1)):
+        m.tick()
+
+
+def test_board_without_location_is_not_dispatched_and_bike_gets_als():
+    app, w = _app_world()
+    with TestClient(app) as c:
+        nb = c.post("/api/vboard/launch", json={"scenario": "bike_lowside_night", "hw": "starter", "seed": 2}).json()
+        tb = c.post("/api/vboard/launch", json={"scenario": "bike_lowside_night", "hw": "tethered", "seed": 2}).json()
+        _run(app.state.vboards, 45)
+        inc = {i["unit_id"]: i for i in w.incidents.values()}
+        blind, seen = inc[nb["id"]], inc[tb["id"]]
+        assert blind["location"]["lat"] is None and blind.get("needs_location") and not blind["ambulance_id"]
+        assert seen["location"]["lat"] is not None and seen["ambulance_type"] == "ALS"
+        assert c.get(f"/api/twin/incidents/{blind['id']}").status_code == 200
+
+
+def test_cancel_from_the_twin_page_reaches_the_board():
+    app, w = _app_world()
+    with TestClient(app) as c:
+        b = c.post("/api/vboard/launch", json={"scenario": "car_frontal_highway", "hw": "standalone", "seed": 4}).json()
+        m = app.state.vboards
+        for _ in range(400):
+            m.tick()
+            if m.boards[b["id"]]["board"].det.state == "CANCEL_WINDOW":
+                break
+        inc = next(i for i in w.incidents.values() if i["unit_id"] == b["id"])
+        assert c.post(f"/api/twin/incidents/{inc['id']}/cancel", json={"by": "test"}).status_code == 200
+        _run(m, 2)
+        assert m.boards[b["id"]]["board"].out.result == "cancelled"
+        assert w.incidents[inc["id"]]["status"] == "false_alarm"

@@ -130,6 +130,7 @@ class World:
         self.clock = clock
         self.scorer = scorer if scorer is not None else Scorer()
         self.listeners = []
+        self.vboard_press = None     # set by dashboard/vboard.py: (unit_id, "cancel" | "sos") -> bool
         self.settings = {"crash_interval_s": 10.0, "paused": False, "speedup": SPEEDUP, "cancel_s": CANCEL_S}
         self.grids = {c: Grid(c, self.rng) for c in CITIES}
         self.hospitals = {c: fake_hospitals(c, self.grids[c], self.rng) for c in CITIES}
@@ -257,11 +258,15 @@ class World:
         gps = unit.sensors["gps"].read()
         gf = gps["fields"]
         trusted = gf.get("lat") is not None
+        if unit.kind == "vboard" and gps["source"] != X.VBOARD:     # board sent no position: do not invent one
+            gps, gf, trusted = {"source": X.VBOARD}, {}, False
         loc = {"lat": gf.get("lat") if trusted else gf.get("last_known_lat", unit.lat),
                "lon": gf.get("lon") if trusted else gf.get("last_known_lon", unit.lon),
                "heading_deg": gf.get("heading_deg"), "speed_kmh": gf.get("speed_kmh"), "fix": gf.get("fix"),
                "trusted": trusted, "gps_fix": trusted, "source": gps["source"],
                "note": "live fix" if trusted else f"no fix (tunnel): last known position, {gf.get('last_fix_age_s')} s old"}
+        if unit.kind == "vboard" and not trusted and not gf:
+            loc.update(lat=None, lon=None, note="board has no location source (no GPS, no phone): call back to get it")
         iid = f"INC-{next(self._ids):05d}"
         imu_src = window.get("source", source)
         inc = {
@@ -297,7 +302,8 @@ class World:
                                              + f", fire at {airbag['time_to_fire_ms']} ms") if airbag["deploy"]
                                     else f"Airbag: no deploy ({airbag['reason']})"})
         inc["timeline"].append({"at": X.iso(wall), "step": "gps", "t_ms": 50.0,
-                                "text": f"GPS fix captured ({loc['source']}): {loc['lat']:.5f}, {loc['lon']:.5f}"
+                                "text": "No location: the board has no GPS and no phone" if loc["lat"] is None else
+                                        f"GPS fix captured ({loc['source']}): {loc['lat']:.5f}, {loc['lon']:.5f}"
                                         + ("" if trusted else " (last known, no fix in tunnel)")})
         inc["timeline"].append({"at": X.iso(wall), "step": "severity", "t_ms": round(60 + res["inference_ms"], 1),
                                 "text": f"Scored by {res['model']}: {res['event']} (p_crash {res['p_crash']:.2f}), "
@@ -350,6 +356,8 @@ class World:
         inc = self.incidents.get(iid)
         if not inc or inc["status"] != "cancel_window":
             return False
+        if inc["unit_kind"] == "vboard" and self.vboard_press and "virtual board" not in by:
+            return bool(self.vboard_press(inc["unit_id"], "cancel"))   # press it on the board; the board reports back
         self.stats["false_alarms"] += 1
         self._set_status(inc, "false_alarm", f"Cancelled by {by}: false alarm, no dispatch")
         self._finish_unit(inc, 3.0)
@@ -379,7 +387,13 @@ class World:
 
     def _dispatch(self, inc):
         city = inc["city"]
-        need_als = inc["severity_class"] in ("severe", "critical")
+        if inc["location"]["lat"] is None:
+            if not inc.get("needs_location"):
+                self._log(inc, "location", "Location unknown: no automatic dispatch. Call back to get the location",
+                          changes={"needs_location": True})
+            return
+        need_als = inc["severity_class"] in ("severe", "critical") or inc.get("vehicle_type") == "two_wheeler" \
+            or inc.get("direction") == "rollover"
         g = self.grids[city]
         scene = g.nearest_node(inc["location"]["lat"], inc["location"]["lon"])
         free = [a for a in self.ambulances.values() if a["city"] == city and a["status"] == "available"]
@@ -510,6 +524,8 @@ class World:
             return "unknown incident"
         if inc["status"] in ("closed", "false_alarm", "cancel_window", "detected"):
             return f"cannot reassign an incident in status {inc['status']}"
+        if inc["location"]["lat"] is None:
+            return "location unknown: get it by call-back first"
         hosp = None
         if hospital_id:
             hosp = next((h for h in self.hospitals[inc["city"]] if h["id"] == hospital_id), None)
@@ -648,6 +664,9 @@ class World:
                 self._hw_context(u, w)
                 inc = self.create_incident(u, w, "manual" if ev == "sos" else "auto", X.VBOARD,
                                            truth=body.get("scenario"), board_cancel_s=15.0)
+                inc["vehicle_type"] = body.get("profile")
+                if ev == "sos" and inc["status"] == "alert" and not inc.get("ambulance_id"):
+                    self._dispatch(inc)
                 result = inc["id"]
             elif ev == "cancelled" and u.incident_id:
                 if self.cancel_unit(u, "occupant: CANCEL on the virtual board"):
@@ -686,6 +705,9 @@ class World:
         u = self.units.get(unit_id)
         if not u or u.incident_id:
             return None
+        if u.kind == "vboard" and self.vboard_press:
+            self.vboard_press(unit_id, "sos")
+            return self.incidents.get(u.incident_id) if u.incident_id else {"id": None, "forwarded_to_board": unit_id}
         w = S.make_window("normal_driving", self.rng, belts_frac=u.seats.belts_frac, occupants=u.seats.occupants,
                           speed_before=u.speed_kmh)
         if u.kind == "hardware" and len(u.buf):
