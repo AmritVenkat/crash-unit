@@ -276,6 +276,7 @@ class World:
             "event_class": res["event"], "model": res["model"], "p_crash": res["p_crash"], "top_probs": res["top_probs"],
             "severity_score": round(sev, 1), "severity_class": sev_class, "direction": res["direction"],
             "features": res["features"], "inference_ms": res["inference_ms"],
+            "anomaly": res.get("anomaly"), "fusion": res.get("fusion"),
             "truth_label": truth, "airbag": airbag, "location": loc, "gps_fix": trusted,
             "delta_v_kmh": round(float(res["features"]["delta_v_kmh"]), 1), "peak_g": round(float(peak), 1),
             "occupants": unit.seats.occupants, "belts_frac": unit.seats.belts_frac,

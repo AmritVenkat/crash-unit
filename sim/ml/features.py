@@ -14,7 +14,9 @@ FREEFALL_G = 0.35
 
 NAMES = ["peak_g", "peak_horizontal_g", "vertical_ratio", "delta_v_kmh", "jerk_max_gps", "dur_above_3g_ms",
          "gyro_peak_dps", "tilt_change_deg", "post_still_acc_std", "post_still_gyro_dps", "freefall_ms",
-         "speed_drop_kmh", "speed_before_kmh", "belts_frac", "occupants"]
+         "speed_drop_kmh", "speed_before_kmh", "speed_known", "pre_motion_std"]
+# v2 (Dec 2026): belts_frac and occupants dropped (no sensor on the unit); speed is optional (NaN = no GPS),
+# speed_known says which, and pre_motion_std (vibration in the first 0.5 s) tells a moving vehicle from a parked one.
 
 
 def _batch(x):
@@ -22,15 +24,16 @@ def _batch(x):
     return (x[None], True) if x.ndim == 2 else (x, False)
 
 
-def extract(accel_g, gyro_dps, speed_before_kmh, speed_after_kmh, belts_frac, occupants, fs: int = FS):
+def extract(accel_g, gyro_dps, speed_before_kmh, speed_after_kmh, belts_frac=None, occupants=None, fs: int = FS):
+    """belts_frac and occupants are accepted for old callers and ignored. NaN speeds mean "no GPS"."""
     """Feature matrix (B, len(NAMES)); a single window gives shape (1, len(NAMES))."""
     acc, _ = _batch(accel_g)
     gyr, _ = _batch(gyro_dps)
     b = acc.shape[0]
     sb = np.broadcast_to(np.asarray(speed_before_kmh, float), (b,))
     sa = np.broadcast_to(np.asarray(speed_after_kmh, float), (b,))
-    belts = np.broadcast_to(np.asarray(belts_frac, float), (b,))
-    occ = np.broadcast_to(np.asarray(occupants, float), (b,))
+    known = (~np.isnan(sb)).astype(float)
+    sb, sa = np.nan_to_num(sb), np.nan_to_num(sa)
     n0 = max(2, int(0.2 * fs))
     g0 = acc[:, :n0].mean(1)
     gn = np.linalg.norm(g0, axis=1, keepdims=True)
@@ -55,14 +58,18 @@ def extract(accel_g, gyro_dps, speed_before_kmh, speed_after_kmh, belts_frac, oc
     still_gyro = np.linalg.norm(gyr[:, -tail:], axis=2).mean(1)
     freefall = (np.linalg.norm(acc, axis=2) < FREEFALL_G).sum(1) * 1000.0 / fs
     vratio = np.abs(vert[np.arange(b), ip]) / np.maximum(peak, 1e-9)
+    n_pre = max(2, int(0.5 * fs))
+    pre_motion = np.linalg.norm(acc[:, :n_pre], axis=2).std(1)
     return np.stack([peak, hor_mag.max(1), vratio, dv, jerk, dur, gyro_peak, tilt, still_acc, still_gyro,
-                     freefall, sb - sa, sb, belts, occ], axis=1)
+                     freefall, (sb - sa) * known, sb * known, known, pre_motion], axis=1)
 
 
 def from_window(w: dict) -> np.ndarray:
     """Features for one window dict in the shared JSON schema."""
-    return extract(w["accel_g"], w["gyro_dps"], w.get("speed_before_kmh") or 0.0, w.get("speed_after_kmh") or 0.0,
-                   w.get("belts_frac", 1.0), w.get("occupants", 1), w.get("fs", FS))
+    sb, sa = w.get("speed_before_kmh"), w.get("speed_after_kmh")
+    sb = float("nan") if sb is None else float(sb)
+    sa = float("nan") if sa is None else float(sa)
+    return extract(w["accel_g"], w["gyro_dps"], sb, sa if not np.isnan(sb) else float("nan"), fs=w.get("fs", FS))
 
 
 def impact_direction(accel_g, gyro_dps, fs: int = FS) -> str:

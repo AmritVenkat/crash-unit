@@ -231,6 +231,8 @@
     $("d-inf").textContent = d.inference_ms != null ? `${d.inference_ms} ms` : "";
     $("d-ml").innerHTML = `<div class="prob"><div class="row"><span class="muted">Crash probability</span><b style="color:${pc >= .5 ? "var(--crit)" : "var(--ok)"}">${(pc * 100).toFixed(0)}%</b></div>${CG.bar(pc * 100, pcCls)}</div>
       <div class="cls">${Object.entries(d.top_probs || {}).slice(0, 3).map(([k, v]) => `<div class="r"><span class="lab">${esc(CG.pretty(k))}${CG.bar(v * 100, "accent")}</span><span class="p">${(v * 100).toFixed(0)}%</span></div>`).join("")}</div>
+      ${d.anomaly != null ? `<div class="prob"><div class="row"><span class="muted" title="IsolationForest trained on normal riding only: how unlike the road this window is">Unlike normal riding</span><b>${(d.anomaly * 100).toFixed(0)}%</b></div>${CG.bar(d.anomaly * 100, d.anomaly >= .8 ? "crit" : "accent")}</div>` : ""}
+      ${d.fusion ? `<p class="truth" title="Sensors fitted: ${esc(d.fusion.available.join(", "))}">Second opinion: ${esc(d.fusion.verdict)}</p>` : ""}
       ${d.truth_label ? `<p class="truth">Simulated ground truth: ${esc(CG.pretty(d.truth_label))}</p>` : ""}`;
 
     const L0 = d.location;

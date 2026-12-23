@@ -88,6 +88,7 @@ class VirtualBoard:
         self._last_comms = -1.0
         self._window_sent = False
         self._recent = []               # last 3 s of (acc, gyro) at FS for the incident window
+        self._aux = []                  # last 12 s of (mic_db, baro_hpa) when fitted, for sensor fusion
         self.state = "IDLE"
         self.city = city
         self.boot = int(self.rng.integers(1, 500))     # power-on counter the firmware keeps in flash
@@ -164,6 +165,9 @@ class VirtualBoard:
                     self._fix = (fx, t)
             a, g = d["acc"][k], d["gyro"][k]
             self._recent.append((a, g))
+            if self.hw.mic or self.hw.baro:
+                self._aux.append((float(d["mic_db"][k]) if self.hw.mic else None,
+                                  float(d["baro_hpa"][k]) if self.hw.baro else None))
             if "sensor_fault" in self._active:
                 continue                               # I2C read failed: firmware skips the tick
             hg = d["high_g"][k] if d["high_g"] is not None else a
@@ -181,6 +185,7 @@ class VirtualBoard:
             if k % 2 == 0:
                 samples.append([round(float(v), 3) for v in (*a, *g)])
         self._recent = self._recent[-int(3 * FS):]
+        self._aux = self._aux[-int(12 * FS):]
         self.t = t_end
         if self.outbox.pending and self.t - self._last_comms >= 1.0:
             self._last_comms = self.t
@@ -244,8 +249,14 @@ class VirtualBoard:
     def _incident_window(self) -> dict:
         """Last 2 s of samples at 100 Hz, the window the dashboard's ML scorer expects."""
         rec = self._recent[-int(2 * FS):][::2]
-        return {"fs": 100, "accel_g": [[round(float(v), 3) for v in a] for a, _ in rec],
-                "gyro_dps": [[round(float(v), 2) for v in g] for _, g in rec], "source": SOURCE}
+        w = {"fs": 100, "accel_g": [[round(float(v), 3) for v in a] for a, _ in rec],
+             "gyro_dps": [[round(float(v), 2) for v in g] for _, g in rec], "source": SOURCE}
+        if self._aux and self.hw.mic:       # loudest moment in the last 12 s (the impact is before the alert)
+            w["mic_db"] = round(max(m for m, _ in self._aux), 1)
+        if self._aux and self.hw.baro:      # cabin pressure pulse above the resting level
+            b = np.array([x for _, x in self._aux])
+            w["baro_jump_hpa"] = round(float(b.max() - np.median(b)), 2)
+        return w
 
     def _telemetry(self, samples, d) -> dict:
         det_state = self.det.state
