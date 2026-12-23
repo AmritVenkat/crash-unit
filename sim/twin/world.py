@@ -87,6 +87,12 @@ class Unit:
         return self.tel is not None and self.tel.fresh()
 
     def move(self, dt_s, now):
+        if self.kind == "vboard":
+            tr = (self.tel.last or {}).get("truth") if self.tel else None
+            if tr:
+                self.lat, self.lon = tr["lat"], tr["lon"]
+                self.heading, self.speed_kmh = float(tr.get("heading") or 0), float(tr.get("speed_kmh") or 0)
+            return
         if self.incident_id or (self.stopped_until and now < self.stopped_until):
             self.speed_kmh = 0.0
             return
@@ -176,7 +182,9 @@ class World:
     def data_mode(self):
         hw = [u for u in self.units.values() if u.kind == "hardware"]
         live = [u.id for u in hw if u.connected]
-        return {"mode": "LIVE HARDWARE CONNECTED" if live else "SIMULATED DATA", "live_units": live,
+        vb = [u.id for u in self.units.values() if u.kind == "vboard" and u.connected]
+        return {"mode": "LIVE HARDWARE CONNECTED" if live else ("VIRTUAL BOARDS RUNNING" if vb else "SIMULATED DATA"),
+                "live_units": live, "virtual_boards": vb,
                 "hardware_units": [u.id for u in hw],
                 "real_signals": ["MPU6050 accel/gyro", "CANCEL button", "SOS button", "LED state", "buzzer state"],
                 "note": "Only the ESP32's IMU, buttons, LED and buzzer are real. Every other value is SIMULATED."}
@@ -232,7 +240,8 @@ class World:
             self.incidents.pop(old)
 
     def create_incident(self, unit: Unit, window: dict, trigger: str = "auto", source: str = X.SIM,
-                        truth: str | None = None, driver_cancels_at: float | None = None) -> dict:
+                        truth: str | None = None, driver_cancels_at: float | None = None,
+                        board_cancel_s: float | None = None) -> dict:
         now, wall = self.clock(), time.time()
         res = self.scorer.score(window)
         self.stats["inference_ms"].append(res["inference_ms"])
@@ -296,7 +305,7 @@ class World:
         unit.incident_id = iid
         unit.last_window = window
         self.stats["created"] += 1
-        if unit.kind == "hardware":
+        if unit.kind in ("hardware", "vboard"):
             self.stats["hw_incidents"] += 1
         self._add_incident(inc)
         if trigger == "manual":
@@ -306,10 +315,12 @@ class World:
         else:
             unit.phase = "cancel_window"
             inc["status"] = "cancel_window"
-            inc["_deadline"] = now + CANCEL_S
-            inc["cancel_deadline"] = X.iso(wall + CANCEL_S)
+            cw = board_cancel_s or CANCEL_S
+            inc["_deadline"] = None if board_cancel_s else now + CANCEL_S   # a board runs its own window
+            inc["cancel_deadline"] = X.iso(wall + cw)
             inc["timeline"].append({"at": X.iso(wall), "step": "cancel_window", "t_ms": 200.0,
-                                    "text": f"Cancel window open: {CANCEL_S:.0f} s, buzzer + LED on"})
+                                    "text": f"Cancel window open: {cw:.0f} s, buzzer + LED on"
+                                            + (" (timed by the board)" if board_cancel_s else "")})
             self.emit({"type": "incident_created", "incident": self.inc_public(inc)})
         self._unit_full(unit)
         return inc
@@ -561,21 +572,26 @@ class World:
         return self.create_incident(u, w, "auto", X.SIM, truth=kind, driver_cancels_at=cancel_at)
 
     # ------------------------------------------------------------------ the real ESP32
-    def hardware_unit(self, device_id: str) -> Unit:
+    def hardware_unit(self, device_id: str, body: dict | None = None) -> Unit:
         u = self.units.get(device_id)
         if u is None:
+            body = body or {}
+            vb = body.get("source") == X.VBOARD
+            city = body.get("city") if body.get("city") in CITIES else "Chennai"
             tel = X.Telemetry(device_id, self.clock)
-            u = Unit(device_id, "Chennai", self.grids["Chennai"], self.rng, kind="hardware", tel=tel)
-            u.sensors["diagnostics"].fw = "unknown"
+            u = Unit(device_id, city, self.grids[city], self.rng, kind="vboard" if vb else "hardware", tel=tel)
+            u.sensors["diagnostics"].fw = "cs-fw vboard (SIMULATED ESP32)" if vb else "unknown"
             self.units[device_id] = u
             self.emit({"type": "unit_status", "units": [u.compact()], "data_mode": self.data_mode()})
         return u
 
     def telemetry(self, body: dict) -> dict:
         did = str(body.get("device_id") or "ESP32-HW")[:32]
-        u = self.hardware_unit(did)
+        u = self.hardware_unit(did, body)
         was_live = u.connected
         u.tel.update(body)
+        if u.kind == "vboard":
+            return self._vboard_telemetry(u, body, was_live)
         fs = int(body.get("fs") or 100)
         samples = body.get("samples")
         if not samples and "accel_g" in body and "gyro_dps" in body:
@@ -616,6 +632,35 @@ class World:
             self.emit({"type": "unit_status", "units": [u.compact()], "data_mode": self.data_mode()})
         return {"ok": True, "unit": u.id, "incident": u.incident_id, "result": result,
                 "phase": u.phase, "buzzer": u.phase == "cancel_window", "led": u.phase != "idle"}
+
+    def _vboard_telemetry(self, u: Unit, body: dict, was_live: bool) -> dict:
+        """A virtual board runs the detector itself: follow its events instead of guessing from shakes."""
+        samples = [[float(v) for v in s[:6]] for s in (body.get("samples") or []) if len(s) >= 6]
+        u.buf.extend(samples)
+        u.buf_total += len(samples)
+        u.move(0, self.clock())
+        events = list(body.get("events") or [])
+        result = None
+        for ev in events:
+            if ev in ("pre_alert", "sos") and not u.incident_id:
+                w = dict(body.get("window") or self._hw_window(u, int(body.get("fs") or 100)))
+                w["source"] = X.VBOARD
+                self._hw_context(u, w)
+                inc = self.create_incident(u, w, "manual" if ev == "sos" else "auto", X.VBOARD,
+                                           truth=body.get("scenario"), board_cancel_s=15.0)
+                result = inc["id"]
+            elif ev == "cancelled" and u.incident_id:
+                if self.cancel_unit(u, "occupant: CANCEL on the virtual board"):
+                    result = "cancelled"
+            elif ev == "alert" and u.incident_id:
+                inc = self.incidents.get(u.incident_id)
+                if inc and inc["status"] == "cancel_window":
+                    self._alert(inc, "virtual board: cancel window expired, nobody cancelled")
+                    result = inc["id"]
+        self._unit_full(u)
+        if not was_live:
+            self.emit({"type": "unit_status", "units": [u.compact()], "data_mode": self.data_mode()})
+        return {"ok": True, "unit": u.id, "incident": u.incident_id, "result": result, "phase": u.phase}
 
     def _hw_context(self, u, w):
         w.setdefault("speed_before_kmh", round(max(u.speed_kmh, 30.0), 1))   # SIMULATED context: no GPS on v0
@@ -674,7 +719,7 @@ class World:
             if inc["status"] == "cancel_window":
                 if inc["_driver_cancel"] is not None and now >= inc["_driver_cancel"]:
                     self.cancel(inc["id"], "occupant (SIMULATED): pressed CANCEL")
-                elif now >= inc["_deadline"]:
+                elif inc["_deadline"] is not None and now >= inc["_deadline"]:
                     if inc["p_crash"] < 0.5 and inc["unit_kind"] == "virtual":
                         self.stats["false_alarms"] += 1
                         self._set_status(inc, "false_alarm", f"Classifier: {inc['event_class']} (p_crash "

@@ -47,6 +47,7 @@ from . import fleet, routing  # noqa: E402
 from . import notify as notify_mod  # noqa: E402
 from .recordings import RecordingStore  # noqa: E402
 from . import twin as twin_mod  # noqa: E402
+from . import vboard as vboard_mod  # noqa: E402
 from .hospitals import haversine_km, load_hospitals  # noqa: E402
 from .rules import recommend  # noqa: E402
 
@@ -431,9 +432,10 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     # ------------------------------------------------------------------ app
     @contextlib.asynccontextmanager
     async def lifespan(_app):
-        task = twin_task = None
+        task = twin_task = vb_task = None
         if background:
             twin_task = asyncio.create_task(twin.run())
+            vb_task = asyncio.create_task(vboards.run())
             async def loop():
                 last = clock()
                 while True:
@@ -446,7 +448,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                     last = now
             task = asyncio.create_task(loop())
         yield
-        for t in (task, twin_task):
+        for t in (task, twin_task, vb_task):
             if t:
                 t.cancel()
 
@@ -455,6 +457,10 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     app.state.units = units
     app.state.notifier = notifier
     twin = twin_mod.attach(app, twin_world, notifier)
+    # in-process delivery for virtual boards: the same handlers the HTTP routes use
+    app.state.ingest = lambda payload: view(upsert(payload, "http"))
+    app.state.ingest_sms = lambda text: ingest_sms(text)
+    vboards = vboard_mod.attach(app, twin.world)
 
     @app.post("/api/incidents")
     async def post_incident(payload: dict):
@@ -463,19 +469,22 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 raise HTTPException(400, f"missing {k}")
         return view(upsert(payload, "http"))
 
+    def ingest_sms(text: str) -> dict:
+        data = decode_sms(text)
+        data["ts_utc"] = dt.datetime.fromtimestamp(data["epoch"], dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        data["trigger"] = "manual" if "manual_sos" in data["flags"] else "auto"
+        data["rollover"] = "rollover" in data["flags"]
+        return view(upsert(data, "sms"))
+
     @app.post("/api/sms")
     async def post_sms(request: Request):
         body = (await request.body()).decode("utf-8", "replace")
         if body.lstrip().startswith("{"):
             body = (await request.json()).get("text", "")
         try:
-            data = decode_sms(body)
+            return ingest_sms(body)
         except (ValueError, KeyError) as e:
             raise HTTPException(400, f"bad SMS: {e}") from e
-        data["ts_utc"] = dt.datetime.fromtimestamp(data["epoch"], dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        data["trigger"] = "manual" if "manual_sos" in data["flags"] else "auto"
-        data["rollover"] = "rollover" in data["flags"]
-        return view(upsert(data, "sms"))
 
     @app.get("/api/incidents")
     async def list_incidents():

@@ -17,6 +17,7 @@ import numpy as np
 
 LIVE = "LIVE HARDWARE"
 SIM = "SIMULATED"
+VBOARD = "VIRTUAL BOARD"   # SIMULATED ESP32 (sim/vboard) speaking the real telemetry protocol
 TELEMETRY_FRESH_S = 3.0
 
 
@@ -65,7 +66,9 @@ class Telemetry:
 
 
 class TelemetrySensor(Sensor):
-    source = LIVE
+    @property
+    def source(self):
+        return VBOARD if self.tel.last.get("source") == VBOARD else LIVE
 
     def __init__(self, name: str, tel: Telemetry, extract):
         self.name, self.tel, self.extract = name, tel, extract
@@ -85,7 +88,7 @@ class Fallback(Sensor):
 
     @property
     def source(self):
-        return LIVE if self.live.available() else SIM
+        return self.live.source if self.live.available() else SIM
 
     def read(self) -> dict:
         return self.live.read() if self.live.available() else self.sim.read()

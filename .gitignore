@@ -21,3 +21,6 @@ data/ice_profiles.json
 data/ice_profiles.tmp
 # real road recordings hold GPS positions
 data/real/
+
+# virtual board eval outputs (re-create with: python -m vboard.eval)
+data/vboard/
