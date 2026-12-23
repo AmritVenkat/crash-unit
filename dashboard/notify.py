@@ -42,7 +42,7 @@ from typing import Callable
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_ICE = ROOT / "data" / "ice_profiles.json"
 PROFILE_FIELDS = {"name": 80, "relation": 40, "phone": 20, "ntfy_topic": 64, "blood_group": 8, "allergies": 200,
-                  "notes": 200}
+                  "notes": 200, "consent_at": 24}
 _TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PHONE = re.compile(r"^\+?[0-9 ()-]{6,20}$")
 RETRIES = 3
@@ -168,7 +168,8 @@ SEV_TEXT = {"RED": "SEVERE", "YELLOW": "MODERATE", "GREEN": "MINOR", "critical":
 class Notifier:
     def __init__(self, ice: IceStore | None = None, sender: Callable[..., int] | None = None,
                  server: str | None = None, public_url: str | None = None, secret: bytes | None = None,
-                 token: str | None = None, retry_wait_s: float = 2.0, start: bool = True):
+                 token: str | None = None, retry_wait_s: float = 2.0, start: bool = True,
+                 detail: str | None = None):
         self.ice = ice if ice is not None else IceStore()
         self.sender = sender or ntfy_post
         self.server = server or os.environ.get("CS_NTFY_SERVER") or "https://ntfy.sh"
@@ -177,6 +178,10 @@ class Notifier:
         env_secret = os.environ.get("CS_TRACK_SECRET")
         self.secret = secret or (env_secret.encode() if env_secret else secrets.token_bytes(32))
         self.control_phone = os.environ.get("CS_CONTROL_PHONE") or None
+        # What the push itself may say. A public ntfy.sh topic can be read by anyone who guesses its name, so by
+        # default the push carries no name, vehicle id or location: only "open this link" (the link needs a
+        # per-incident token). "full" is for a self-hosted server with access control (CS_NTFY_TOKEN set).
+        self.detail = (detail or os.environ.get("CS_NTFY_DETAIL") or ("full" if self.token else "minimal")).lower()
         self.retry_wait_s = retry_wait_s
         self.sent: dict[tuple[str, str], float] = {}     # (event_id, kind) -> when queued
         self.log: list[dict] = []
@@ -214,6 +219,18 @@ class Notifier:
             self.sent[(eid, "alert")] = time.time()
         sev = SEV_TEXT.get(str(ev.get("severity")), str(ev.get("severity") or "UNKNOWN").upper())
         links = self.links(eid, ev.get("lat"), ev.get("lon"))
+        if self.detail != "full":
+            lines = ["CrashGuard: a crash alert involves someone who listed you as their emergency contact.",
+                     "Nobody cancelled during the countdown, so the control room has been alerted.",
+                     f"Open the secure link for location and status: {links['track_url']}",
+                     "Do not drive to the scene if it is unsafe; follow the control room's advice."]
+            actions = [("Open secure link", links["track_url"])]
+            if links["control_tel"]:
+                actions.append(("Call control room", links["control_tel"]))
+            headers = {"Title": f"CRASH ALERT: {sev}", "Priority": "urgent" if sev != "MINOR" else "high",
+                       "Tags": "rotating_light,ambulance", "Actions": actions, "Click": links["track_url"]}
+            self._queue(eid, "alert", prof["ntfy_topic"], "\n".join(lines), headers)
+            return True
         who = prof.get("name", "your contact")
         veh = ev.get("vehicle_label") or ev.get("vehicle_id")
         lines = [f"CrashGuard detected a {sev} crash involving {veh} ({who}'s ICE contact list).",

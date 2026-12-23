@@ -14,8 +14,11 @@
     if (text != null) n.textContent = String(text);
     return n;
   };
+  // crew key from the link (/crew/<id>?ck=...): sent on every call when the control room has logins on
+  const CK = new URLSearchParams(location.search).get("ck");
+  const withKey = (path) => CK ? `${path}${path.includes("?") ? "&" : "?"}ck=${encodeURIComponent(CK)}` : path;
   const api = async (path, opts = {}) => {
-    const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+    const r = await fetch(withKey(path), { headers: { "Content-Type": "application/json" }, ...opts });
     if (!r.ok) {
       const m = await r.json().catch(() => ({}));
       alert(m.detail || `Request failed (${r.status})`);
@@ -167,7 +170,7 @@
       $("gps-state").textContent = `Sharing live location (±${Math.round(p.coords.accuracy)} m)`;
       if (now - lastSent < 3000) return;  // at most one update every 3 s
       lastSent = now;
-      await fetch(`/api/units/${encodeURIComponent(uid)}/position`, { method: "POST",
+      await fetch(withKey(`/api/units/${encodeURIComponent(uid)}/position`), { method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy }) });
     }, (err) => {
@@ -177,7 +180,7 @@
 
   // ---------- live connection ----------
   function connect() {
-    const es = new EventSource("/api/stream");
+    const es = new EventSource(withKey("/api/stream"));
     es.onopen = () => { $("conn").className = "conn on"; $("conn").textContent = "Live"; };
     es.onerror = () => { $("conn").className = "conn off"; $("conn").textContent = "Reconnecting…"; };
     es.addEventListener("fleet", (m) => onFleet(JSON.parse(m.data)));

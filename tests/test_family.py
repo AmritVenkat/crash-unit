@@ -2,6 +2,7 @@
 
 ntfy is never contacted: a fake sender records what would be sent.
 """
+import json
 import threading
 import time
 
@@ -48,7 +49,9 @@ def sender():
 def notifier(tmp_path, sender):
     ice = IceStore(tmp_path / "ice.json")
     ice.put(VEH, PROFILE)
-    return Notifier(ice, sender=sender, secret=b"k" * 32, public_url="https://cg.example", retry_wait_s=0)
+    # "full" detail: these tests cover the self-hosted, access-controlled ntfy setup (map link in the push)
+    return Notifier(ice, sender=sender, secret=b"k" * 32, public_url="https://cg.example", retry_wait_s=0,
+                    detail="full")
 
 
 @pytest.fixture
@@ -171,7 +174,10 @@ def test_tracking_page_needs_the_token_and_hides_controls(client, notifier):
 
 def test_ice_api_roundtrip(client):
     assert client.put("/api/ice/VEH-CHN-01", json={"name": ""}).status_code == 400
-    assert client.put("/api/ice/VEH-CHN-01", json={"name": "Ravi", "ntfy_topic": "cg-ravi-123"}).status_code == 200
+    assert client.put("/api/ice/VEH-CHN-01", json={"name": "Ravi", "ntfy_topic": "cg-ravi-123"}).status_code == 400
+    assert client.put("/api/ice/VEH-CHN-01", json={"name": "Ravi", "ntfy_topic": "cg-ravi-123",
+                                                   "consent": True}).status_code == 200
+    assert client.get("/api/ice/VEH-CHN-01").json()["consent_at"]
     assert client.get("/api/ice/VEH-CHN-01").json()["name"] == "Ravi"
     assert client.delete("/api/ice/VEH-CHN-01").json()["deleted"] is True
     assert client.get("/api/ice/VEH-CHN-01").status_code == 404
@@ -304,3 +310,25 @@ def test_ntfy_payload_is_json_and_keeps_commas_in_urls(monkeypatch):
     b = seen["body"]
     assert seen["url"] == "https://ntfy.sh/" and b["topic"] == "t1" and b["priority"] == 5
     assert b["actions"][1]["url"] == maps and b["click"] == maps and b["tags"] == ["a", "b"]
+
+
+def test_default_push_carries_no_personal_data(tmp_path):
+    """Public ntfy.sh topics can be read by anyone who guesses the name: no name, vehicle or place in the push."""
+    s = FakeSender()
+    ice = IceStore(tmp_path / "ice.json")
+    ice.put(VEH, PROFILE)
+    n = Notifier(ice, sender=s, secret=b"k" * 32, public_url="https://cg.example", retry_wait_s=0)
+    assert n.detail == "minimal"
+    assert n.alert({"event_id": "e9", "vehicle_id": VEH, "severity": "RED", "lat": 12.96, "lon": 79.949,
+                    "gps_fix": True, "vehicle_label": "CU-0001 (car)"})
+    assert n.flush()
+    c = s.calls[0]
+    text = c["msg"] + json.dumps(c["headers"], default=str)
+    for leak in ("Asha", VEH, "12.96", "79.94", "google.com/maps", "O+", "90000"):
+        assert leak not in text
+    assert "https://cg.example/track/e9?k=" in c["msg"] and c["headers"]["Click"].startswith("https://cg.example/track/")
+
+
+def test_token_protected_ntfy_server_gets_full_detail(tmp_path):
+    n = Notifier(IceStore(tmp_path / "ice.json"), sender=FakeSender(), secret=b"k" * 32, token="tk_x", start=False)
+    assert n.detail == "full"

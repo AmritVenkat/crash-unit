@@ -45,7 +45,9 @@ from crashsense.sms import decode_sms  # noqa: E402
 
 from . import fleet, routing  # noqa: E402
 from . import notify as notify_mod  # noqa: E402
+from . import security  # noqa: E402
 from .recordings import RecordingStore  # noqa: E402
+from .store import IncidentStore  # noqa: E402
 from . import twin as twin_mod  # noqa: E402
 from . import vboard as vboard_mod  # noqa: E402
 from .hospitals import haversine_km, load_hospitals  # noqa: E402
@@ -80,13 +82,26 @@ def _short(base: str) -> str:
 def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo: bool | None = None,
                clock: Callable[[], float] = time.monotonic, background: bool = True,
                twin_world=None, notifier: notify_mod.Notifier | None = None,
-               eta: Callable | None = None, recordings: RecordingStore | None = None) -> FastAPI:
+               eta: Callable | None = None, recordings: RecordingStore | None = None,
+               policy: security.Policy | None = None, store: IncidentStore | None = None) -> FastAPI:
     hospitals = load_hospitals(hospitals_csv)
+    policy = policy if policy is not None else security.Policy()
     notifier = notifier if notifier is not None else notify_mod.Notifier()
     recordings = recordings if recordings is not None else RecordingStore()
     if eta is None:  # road ETA only with the real router; tests and offline runs pass their own router
         eta = routing.eta_minutes if router is routing.route else routing.straight_eta
     incidents: dict[str, dict] = {}
+    if store is None:
+        store = IncidentStore(":memory:" if "pytest" in sys.modules and not os.environ.get("CS_DB") else None)
+    dirty: set[str] = set()
+    for _eid, _inc in store.load_all().items():          # restored after a restart
+        if _inc.get("status") not in DONE:
+            _inc.update(unit=None, offer_unit=None, waiting=False, restored=True)
+            _inc.setdefault("timeline", []).append(
+                {"seq": 0, "at": _now(), "kind": "restore", "event_id": _eid,
+                 "text": "Restored after a dashboard restart: unit assignment cleared, assign again"})
+        incidents[_eid] = _inc
+    purged = store.purge()
     log: list[dict] = []
     units = fleet.new_fleet()
     settings = {"auto_dispatch": True}
@@ -104,6 +119,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         log.append(entry)
         if eid in incidents:
             incidents[eid]["timeline"].append(entry)
+            dirty.add(eid)
         if echo:
             c = _COLOURS.get(kind, "")
             print(f"{c}[{entry['at'][11:19]}] {kind.upper():9} {eid or '-':8}  {text}\033[0m", flush=True)
@@ -184,11 +200,38 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     def hospital_of(inc):
         return (inc.get("recommendation") or {}).get("hospital")
 
+    def road_route(pts, apply):
+        """Straight line at once; with the real router the road route follows from a worker thread, so a slow or
+        missing network never stalls the event loop. Test routers are called directly."""
+        if router is not routing.route:
+            r = router(pts)
+            apply(r)
+            return r
+        first = routing.straight_line(pts)
+        apply(first)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            r = router(pts)
+            apply(r)
+            return r
+        fut = loop.run_in_executor(None, router, pts)
+
+        def done(f):
+            if not f.cancelled() and f.exception() is None and f.result()["source"] == "osrm":
+                apply(f.result())
+        fut.add_done_callback(done)
+        return first
+
     def route_unit(u, lat, lon, leg):
         """Route from the unit's position. A SIMULATED unit drives along it; a GPS unit uses it for map and ETA."""
-        r = router([(u["lat"], u["lon"]), (lat, lon)])
-        fleet.set_path(u, r, leg)
-        return r
+        pts = [(u["lat"], u["lon"]), (lat, lon)]
+
+        def apply(r):
+            if u.get("leg") in (None, leg) and u.get("_travelled", 0.0) < 0.3:   # still at the start of this leg
+                fleet.set_path(u, r, leg)
+                push_fleet()
+        return road_route(pts, apply)
 
     # ------------------------------------------------------------------ offers
     def offer(inc, now):
@@ -335,7 +378,14 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         elif inc["status"] == "at_hospital":
             set_status(inc, "closed", "patient handed over", "simulated crew", now)
 
+    def persist() -> None:
+        for eid in list(dirty):
+            dirty.discard(eid)
+            if eid in incidents:
+                store.save(incidents[eid])
+
     def tick(now: float, dt_s: float) -> None:
+        persist()
         moved = False
         for u in units:
             if u["offer"]:
@@ -383,7 +433,8 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
 
         label = "4G/HTTP (JSON)" if full else "SMS"
         if is_new:
-            emit("alert", f"New alert via {label}: {describe(inc)}", eid)
+            emit("alert", f"New alert via {label}: {describe(inc)}"
+                 + (" [UNSIGNED: device not authenticated]" if full and inc.get("device_auth") == "unsigned" else ""), eid)
         elif repeat:
             emit("duplicate", f"Repeat copy via {label} ignored (same event_id, retry from the unit)", eid)
             return inc
@@ -404,8 +455,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 pts = [(base["lat"], base["lon"]), (inc["lat"], inc["lon"])]
                 if h:
                     pts.append((h["lat"], h["lon"]))
-                inc["route"] = router(pts)
-                inc["route"]["base"] = base
+                road_route(pts, lambda r, inc=inc, base=base: inc.update(route={**r, "base": base}))
         if is_new:
             # family push: queued on a background thread, so it never delays the dispatch below
             if notifier.alert({"event_id": eid, "vehicle_id": inc.get("device_id"), "severity": inc.get("severity"),
@@ -420,6 +470,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                 emit("offer", "Location unknown: no automatic dispatch. Call back to get the location", eid)
             else:
                 offer(inc, clock())
+        persist()
         return inc
 
     def view(inc):
@@ -448,11 +499,20 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                     last = now
             task = asyncio.create_task(loop())
         yield
+        persist()
         for t in (task, twin_task, vb_task):
             if t:
                 t.cancel()
 
     app = FastAPI(title="Crash unit dashboard (demo)", lifespan=lifespan)
+    app.add_middleware(security.AuthMiddleware, policy=policy, units=lambda: [u["id"] for u in units])
+    app.state.policy = policy
+    app.state.store = store
+    if echo and purged:
+        print(f"[store] retention: removed {purged} closed incident(s) older than {store.retention_days:g} days", flush=True)
+    if echo and policy.open:
+        print("\033[33m[security] CS_ADMIN_TOKEN not set: the control room is OPEN (demo mode). "
+              "Set it before you put this on a network.\033[0m", flush=True)
     app.state.tick = tick
     app.state.units = units
     app.state.notifier = notifier
@@ -463,10 +523,11 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     vboards = vboard_mod.attach(app, twin.world)
 
     @app.post("/api/incidents")
-    async def post_incident(payload: dict):
+    async def post_incident(request: Request, payload: dict = Body(...)):
         for k in ("event_id", "severity", "vehicle_type"):
             if k not in payload:
                 raise HTTPException(400, f"missing {k}")
+        payload["device_auth"] = getattr(request.state, "device_auth", "unsigned")
         return view(upsert(payload, "http"))
 
     def ingest_sms(text: str) -> dict:
@@ -649,6 +710,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     async def clear():
         """Demo reset."""
         incidents.clear()
+        store.clear()
         log.clear()
         units[:] = fleet.new_fleet()
         emit("reset", "Demo reset: incidents, log and fleet cleared")
@@ -664,7 +726,15 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
         return {"hospital_count": len(hospitals),
                 "hospital_source": hospitals[0].source if hospitals else None,
                 "hospital_retrieved_on": hospitals[0].retrieved_on if hospitals else None,
-                "ambulance_bases": routing.AMBULANCE_BASES, "statuses": STATUSES}
+                "ambulance_bases": routing.AMBULANCE_BASES, "statuses": STATUSES,
+                "auth": {"operators": "open (demo)" if policy.open else "login", "devices": policy.device_mode},
+                "storage": {"incidents_saved": store.count(), "retention_days": store.retention_days}}
+
+    @app.get("/api/auth")
+    async def auth_state(request: Request):
+        cookie = request.cookies.get(security.COOKIE)
+        return {"open": policy.open, "device_mode": policy.device_mode,
+                "signed_in": policy.open or policy.session_ok(cookie)}
 
     # ---- emergency contacts (ICE), family links and the read-only tracking page
     @app.get("/api/ice")
@@ -680,8 +750,11 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
 
     @app.put("/api/ice/{vid}")
     async def ice_put(vid: str, body: dict = Body(...)):
+        # DPDP Act 2023: personal data of the contact (and medical notes) only with recorded consent
+        if body.get("consent") is not True:
+            raise HTTPException(400, "consent: true is required (the contact agreed to be listed and to get alerts)")
         try:
-            return notifier.ice.put(vid, body)
+            return notifier.ice.put(vid, {**body, "consent_at": _now()})
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 

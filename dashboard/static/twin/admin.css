@@ -239,3 +239,5 @@ code { font: 12px var(--mono); background: var(--bg-2); padding: 1px 5px; border
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .ice-form { margin: 12px 0; }
 .ice-form input.select { font: inherit; }
+.ice-form .consent { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 4px; font-size: 14px; line-height: 1.4; }
+.ice-form .consent input { margin-top: 3px; width: 16px; height: 16px; flex: none; }

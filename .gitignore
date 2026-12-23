@@ -24,3 +24,5 @@ data/real/
 
 # virtual board eval outputs (re-create with: python -m vboard.eval)
 data/vboard/
+data/device_keys.json
+data/crashguard.db*

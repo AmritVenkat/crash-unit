@@ -16,3 +16,6 @@
 #define CS_WIFI_PASS "YOUR-WIFI-PASSWORD"
 #define CS_SMS_SIM_URL "http://YOUR-SERVER:8000/api/sms"  // SIMULATED SMS gateway on the dashboard
 #define CS_TELEMETRY_URL "http://YOUR-SERVER:8000/api/telemetry"  // starter heartbeat (twin, /lab)
+// Optional: per-device key for signed alerts (dashboard CS_DEVICE_AUTH=warn|enforce).
+// Make one with: python -m dashboard.security new-device <device_id>   (device_id must match CS_DEVICE_ID)
+// #define CS_DEVICE_KEY "64 hex characters"

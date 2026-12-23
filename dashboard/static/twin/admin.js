@@ -366,11 +366,13 @@
       <div class="act-grid">${f("name", "Name", 'required maxlength="80"')}${f("relation", "Relation", 'maxlength="40"')}
       ${f("phone", "Phone", 'type="tel" maxlength="20" placeholder="+91 98765 43210"')}${f("ntfy_topic", "ntfy topic", 'maxlength="64" pattern="[A-Za-z0-9_-]+" placeholder="long random name"')}
       ${f("blood_group", "Blood group", 'maxlength="8"')}${f("allergies", "Allergies", 'maxlength="200"')}</div>
+      <label class="consent"><input type="checkbox" name="consent" required ${p && p.consent_at ? "checked" : ""}> The contact agreed to be listed and to get crash alerts${p && p.consent_at ? ` (recorded ${esc(p.consent_at.slice(0, 10))})` : ""}</label>
       <div class="act-btns"><button class="btn primary" type="submit">Save</button>${p ? '<button class="btn" type="button" id="ice-del">Remove</button>' : ""}</div>
-      <p class="note-s" id="ice-msg" role="status">Anyone who knows an ntfy.sh topic can read it: use a long random topic.</p></form>`;
+      <p class="note-s" id="ice-msg" role="status">Pushes carry no name or location, only a secure link. Remove deletes the profile at once.</p></form>`;
     $("ice-form").onsubmit = async (e) => {
       e.preventDefault();
       const body = Object.fromEntries(new FormData(e.target).entries());
+      body.consent = body.consent === "on";
       try { await CG.api(`/api/ice/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }); renderIce(id); }
       catch (err) { $("ice-msg").textContent = `Not saved: ${err.message || err}`; }
     };

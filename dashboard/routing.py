@@ -8,6 +8,7 @@ Always labelled "estimate, dispatcher decides".
 from __future__ import annotations
 
 import json
+import time
 import urllib.request
 
 from .hospitals import haversine_km
@@ -17,6 +18,17 @@ OSRM_TABLE_URL = "https://router.project-osrm.org/table/v1/driving/"
 FALLBACK_KMH = 30.0        # ASSUMPTION: straight-line km at 30 km/h when no road ETA is available
 LABEL = "estimate, dispatcher decides"
 TIMEOUT_S = 3.0
+BREAKER_S = 60.0          # after a failure, skip OSRM for this long: offline demos never wait on the network
+_down_until = 0.0
+
+
+def _osrm_up() -> bool:
+    return time.monotonic() >= _down_until
+
+
+def _osrm_failed() -> None:
+    global _down_until
+    _down_until = time.monotonic() + BREAKER_S
 
 # ASSUMPTION: demo ambulance bases at town centres. NOT real 108 ambulance locations.
 AMBULANCE_BASES = [
@@ -46,6 +58,8 @@ def straight_line(points) -> dict:
 
 def route(points, fetch=_http_get_json) -> dict:
     """points: [(lat, lon), ...]. Returns coords as [[lat, lon], ...]."""
+    if fetch is _http_get_json and not _osrm_up():
+        return straight_line(points)
     try:
         coords = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in points)
         data = fetch(f"{OSRM_URL}{coords}?overview=full&geometries=geojson", TIMEOUT_S)
@@ -56,6 +70,8 @@ def route(points, fetch=_http_get_json) -> dict:
                 "distance_km": round(r["distance"] / 1000.0, 1), "duration_min": round(r["duration"] / 60.0, 1),
                 "label": LABEL}
     except Exception:  # noqa: BLE001 - any failure -> straight line, never block the dispatcher
+        if fetch is _http_get_json:
+            _osrm_failed()
         return straight_line(points)
 
 
@@ -68,6 +84,8 @@ def eta_minutes(origins, dest, fetch=_http_get_json) -> dict:
     """Road driving time from each origin to dest, in ONE OSRM table request; straight-line fallback on any error."""
     if not origins:
         return {"minutes": [], "source": "none"}
+    if fetch is _http_get_json and not _osrm_up():
+        return straight_eta(origins, dest)
     try:
         pts = list(origins) + [dest]
         coords = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in pts)
@@ -81,4 +99,6 @@ def eta_minutes(origins, dest, fetch=_http_get_json) -> dict:
             raise ValueError("no route")
         return {"minutes": mins, "source": "osrm"}
     except Exception:  # noqa: BLE001 - never block the dispatcher
+        if fetch is _http_get_json:
+            _osrm_failed()
         return straight_eta(origins, dest)

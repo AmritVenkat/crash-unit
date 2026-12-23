@@ -24,6 +24,7 @@
 #if defined(CS_STARTER) && !defined(CS_WOKWI)
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <psa/crypto.h>   // mbedtls 4 / TF-PSA: HMAC through the PSA API
 #include <time.h>
 #endif
 
@@ -122,6 +123,39 @@ static bool postTo(const char* url, const String& body) {
   http.setTimeout(3000);
   if (!http.begin(url)) return false;
   http.addHeader("Content-Type", "application/json");
+#ifdef CS_DEVICE_KEY
+  // X-CG-Sig = HMAC-SHA256(key, ts + "." + body), checked by dashboard/security.py. ts = NTP time, else uptime.
+  {
+    static psa_key_id_t kid = 0;
+    if (!kid) {
+      uint8_t key[32] = {};
+      const char* hex = CS_DEVICE_KEY;
+      for (int i = 0; i < 32 && hex[2 * i] && hex[2 * i + 1]; i++) {
+        char b[3] = {hex[2 * i], hex[2 * i + 1], 0};
+        key[i] = (uint8_t)strtoul(b, nullptr, 16);
+      }
+      psa_crypto_init();
+      psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+      psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_MESSAGE);
+      psa_set_key_algorithm(&a, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+      psa_set_key_type(&a, PSA_KEY_TYPE_HMAC);
+      psa_import_key(&a, key, sizeof key, &kid);
+      memset(key, 0, sizeof key);
+    }
+    const long now = time(nullptr);
+    const String ts = String(now > 1700000000 ? now : (long)(esp_timer_get_time() / 1000000));
+    const String msg = ts + "." + body;
+    uint8_t mac[32] = {};
+    size_t mac_len = 0;
+    psa_mac_compute(kid, PSA_ALG_HMAC(PSA_ALG_SHA_256), (const uint8_t*)msg.c_str(), msg.length(), mac, sizeof mac,
+                    &mac_len);
+    char sig[65];
+    for (int i = 0; i < 32; i++) snprintf(sig + 2 * i, 3, "%02x", mac[i]);
+    http.addHeader("X-CG-Device", dev_id);
+    http.addHeader("X-CG-Ts", ts);
+    http.addHeader("X-CG-Sig", sig);
+  }
+#endif
   const int code = http.POST(body);
   http.end();
   Serial.printf("[wifi] POST %s -> %d\n", url, code);
