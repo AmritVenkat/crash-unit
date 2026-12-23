@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrashGuard bench: virtual boards</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/lab/lab.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>CrashGuard bench</h1>
+      <p>Simulated ESP32 boards, driven by our ride physics and running the real detector. Nothing here is a real crash.</p>
+    </div>
+    <form class="rig" id="rig" aria-label="Bench settings">
+      <fieldset class="seg" id="hw">
+        <legend>Board build</legend>
+      </fieldset>
+      <label class="field">City
+        <select id="city"></select>
+      </label>
+      <label class="field">Mounting
+        <select id="mount">
+          <option value="aligned">As designed</option>
+          <option value="random">Any angle</option>
+        </select>
+      </label>
+      <div class="auto">
+        <label class="switch"><input type="checkbox" id="auto"><span>Auto crashes</span></label>
+        <label class="field slim">at once
+          <select id="auto-n"><option>1</option><option selected>2</option><option>3</option></select>
+        </label>
+      </div>
+    </form>
+  </header>
+
+  <main class="bench">
+    <nav class="rail" aria-label="Scenarios">
+      <div class="rail-head">
+        <h2>Scenarios</h2>
+        <p id="slots">3 bays free</p>
+      </div>
+      <div class="filters" role="group" aria-label="Filter scenarios">
+        <button type="button" class="chip on" data-f="all">All</button>
+        <button type="button" class="chip" data-f="alert">Should alert</button>
+        <button type="button" class="chip" data-f="none">Should stay quiet</button>
+        <button type="button" class="chip" data-f="fault">Faults</button>
+      </div>
+      <div id="scenarios" class="scen-list"></div>
+    </nav>
+
+    <section class="bays" id="bays" aria-live="polite">
+      <div class="empty" id="empty">
+        <svg viewBox="0 0 220 120" aria-hidden="true" class="empty-pcb">
+          <rect x="4" y="4" width="212" height="112" rx="10" />
+          <path d="M30 60h40M110 60h40M70 40v40M150 30v60" />
+          <rect x="70" y="36" width="40" height="48" rx="3" class="fp" />
+          <rect x="150" y="26" width="34" height="68" rx="3" class="fp" />
+        </svg>
+        <h2>No boards on the bench</h2>
+        <p>Pick a scenario on the left. Up to three boards can run at once, each in its own bay.</p>
+      </div>
+    </section>
+
+    <aside class="log" aria-label="Bench log">
+      <h2>What the boards did</h2>
+      <ol id="log" class="log-list"></ol>
+      <section class="score" id="score" hidden>
+        <h3>This session</h3>
+        <dl>
+          <div><dt>Runs</dt><dd id="s-runs">0</dd></div>
+          <div><dt>As expected</dt><dd id="s-pass">0</dd></div>
+          <div><dt>Crashes delivered</dt><dd id="s-crash">0</dd></div>
+          <div><dt>False alarms</dt><dd id="s-false">0</dd></div>
+        </dl>
+      </section>
+      <p class="links">Dispatch side: <a href="/admin" target="_blank" rel="noopener">twin control room</a>, <a href="/control" target="_blank" rel="noopener">dispatcher</a></p>
+    </aside>
+  </main>
+
+  <template id="bay-tpl">
+    <article class="bay">
+      <header class="bay-head">
+        <div>
+          <h3 class="b-title"></h3>
+          <p class="b-sub"></p>
+        </div>
+        <div class="bay-tools">
+          <span class="clock" title="Seconds since the board started"></span>
+          <button type="button" class="ghost b-stop">Switch off</button>
+        </div>
+      </header>
+      <div class="bay-body">
+        <div class="pcb-wrap"></div>
+        <div class="scope-wrap">
+          <canvas class="scope" aria-label="Live accelerometer and gyro traces"></canvas>
+          <div class="legend">
+            <span class="ch1">|a| total</span><span class="ch2">a forward</span><span class="ch3">a side</span><span class="ch4">gyro ÷ 100</span>
+          </div>
+        </div>
+        <div class="side">
+          <ol class="states"></ol>
+          <div class="cw" hidden>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27" class="cw-bg"/><circle cx="32" cy="32" r="27" class="cw-fg"/></svg>
+            <div class="cw-txt"><b class="cw-s">15</b><span>s to cancel</span></div>
+          </div>
+          <dl class="read"></dl>
+        </div>
+      </div>
+      <footer class="verdict" hidden></footer>
+    </article>
+  </template>
+
+  <script src="/static/lab/lab.js"></script>
+</body>
+</html>

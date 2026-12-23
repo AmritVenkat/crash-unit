@@ -8,6 +8,7 @@
   POST /api/vboard/{id}/stop           switch the board off
   GET  /api/vboard/auto  POST {enabled, concurrent 1-3, hw?}   keep N random scenarios running
   WS   /ws/vboard                      every telemetry packet of every board, as the board sends it
+  /lab                                 the bench page: launch scenarios, watch boards live
 
 Each board runs in real time. Its packets go through the same handlers as the HTTP routes:
 telemetry -> twin world (/admin, /unit), alert JSON -> /api/incidents logic, SMS -> /api/sms logic (/control).
@@ -24,6 +25,7 @@ import time
 
 import numpy as np
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT / "sim") not in sys.path:
@@ -242,6 +244,10 @@ def attach(app: FastAPI, world) -> Manager:
             pass
         finally:
             m.clients.pop(websocket, None)
+
+    @app.get("/lab")
+    async def lab():
+        return FileResponse(ROOT / "dashboard" / "static" / "lab" / "index.html")
 
     app.state.vboards = m
     return m
