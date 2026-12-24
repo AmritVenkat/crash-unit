@@ -20,6 +20,7 @@
 #include "cs_detector.h"
 #include "hw_drivers.h"
 #include "hw_pins.h"
+#include "phone_link.h"
 
 #if defined(CS_STARTER) && !defined(CS_WOKWI)
 #include <HTTPClient.h>
@@ -41,7 +42,8 @@ using namespace cs;
 #define CS_TELEMETRY_URL "http://YOUR-SERVER:8000/api/telemetry"   // add it to device_config.h
 #endif
 
-static Detector det(CS_PROFILE);  // ~80 KB incl. pre-crash buffers: static, not on the stack
+// ~80 KB incl. pre-crash buffers: on the heap (static DRAM is full once Wi-Fi + BLE are linked in)
+static Detector& det = *new Detector(CS_PROFILE);
 static Outbox outbox;             // owned by the comms task only
 static QueueHandle_t alert_q;     // loop task -> comms task
 static Preferences prefs;
@@ -54,6 +56,7 @@ static volatile uint8_t ev_bits = 0;   // telemetry events since the last heartb
 enum : uint8_t { EV_PRE = 1, EV_CANCEL = 2, EV_ALERT = 4, EV_SOS = 8, EV_QUEUE_FULL = 16 };
 static volatile bool btn_cancel = false, btn_sos = false;
 static volatile int det_state = 0;     // 0 idle, 1 checking, 2 cancel window, 3 alert sent, 4 cancelled
+static const char* STATES[] = {"IDLE", "CHECKING", "CANCEL_WINDOW", "ALERT_SENT", "CANCELLED"};
 static volatile int outbox_pending = 0;
 // last ~1 s of samples at 100 Hz for the heartbeat (written by the loop, read by comms under a spinlock)
 static portMUX_TYPE tel_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -164,9 +167,22 @@ static bool postTo(const char* url, const String& body) {
 static bool sendHttp(const AlertMsg& m) {
   static char json[768];
   if (buildJson(m, json, sizeof json) < 0) return false;
-  return postTo(CS_ALERT_URL, json);
+  if (postTo(CS_ALERT_URL, json)) return true;
+#ifdef CS_PHONE_LINK
+  // Wi-Fi failed: hand the alert to the phone (mobile data, then a real SMS). Done once the phone acks.
+  char text[170];
+  if (encodeSms(m, text, sizeof text) > 0 && phone::deliver(m.event_id, text)) return true;
+#endif
+  return false;
 }
 static bool sendSms(const char* text) {  // CS1 text has no quotes or backslashes, so it is JSON-safe as is
+#ifdef CS_PHONE_LINK
+  if (phone::connected()) {               // "CS1;<event_id>;..." - the phone sends it as a real SMS
+    char eid[9] = {};
+    if (strlen(text) > 12) memcpy(eid, text + 4, 8);
+    if (phone::deliver(eid, text)) return true;
+  }
+#endif
   return postTo(CS_SMS_SIM_URL, String("{\"text\":\"") + text + "\"}");
 }
 #else
@@ -251,7 +267,6 @@ static void sendTelemetry() {
   }
   tel_count = 0;
   portEXIT_CRITICAL(&tel_mux);
-  static const char* STATES[] = {"IDLE", "CHECKING", "CANCEL_WINDOW", "ALERT_SENT", "CANCELLED"};
   String b;
   b.reserve(5200);
   b += "{\"device_id\":\""; b += dev_id; b += "\",\"fw\":\"" CS_FW_VERSION "\",\"detector\":\"onboard\",\"fs\":100,";
@@ -300,6 +315,14 @@ static void commsTask(void*) {
     }
     outbox_pending = outbox.pending();
     if (outbox.takeDirty()) saveOutbox();
+#ifdef CS_PHONE_LINK
+    phone::poll();
+    static double last_status = 0;
+    if (t - last_status >= 2.0) {
+      last_status = t;
+      phone::status(STATES[det_state], boot_count, outbox_pending);
+    }
+#endif
 #if defined(CS_STARTER) && !defined(CS_WOKWI)
     if (t - last_tel >= 1.0) {
       last_tel = t;
@@ -358,6 +381,9 @@ void setup() {
   if (modem_ok) Serial.printf(" ok, IP %s\n", WiFi.localIP().toString().c_str());
   else Serial.println(" failed; alerts will retry");
   configTime(0, 0, "pool.ntp.org", "time.google.com");
+#ifdef CS_PHONE_LINK
+  phone::begin(dev_id);
+#endif
 #else
   hg_ok = hw::adxlBegin();
   Serial2.begin(GPS_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
@@ -446,11 +472,18 @@ void loop() {
 #ifdef CS_WOKWI
     const double speed = mock_gps ? 40.0 : NAN;
 #else
-    const double speed = spd ? gps.speed.kmph() : NAN;
+    double speed = spd ? gps.speed.kmph() : NAN;
 #endif
-    Sample s{now_us / 1e6, a.x, a.y, a.z, g.x, g.y, g.z, hg.x, hg.y, hg.z, speed,
-             fix ? gps.location.lat() : NAN, fix ? gps.location.lng() : NAN,
-             fix ? gps.location.age() / 1000.0 : 0.0, extPowerPresent()};
+    double lat = fix ? gps.location.lat() : NAN, lon = fix ? gps.location.lng() : NAN;
+    double age = fix ? gps.location.age() / 1000.0 : 0.0;
+#ifdef CS_PHONE_LINK
+    double plat, plon, pspd, page;
+    if (!fix && phone::fix(&plat, &plon, &pspd, &page)) {   // no GPS on the board: use the phone's
+      lat = plat; lon = plon; age = page;
+      if (!spd) speed = pspd;
+    }
+#endif
+    Sample s{now_us / 1e6, a.x, a.y, a.z, g.x, g.y, g.z, hg.x, hg.y, hg.z, speed, lat, lon, age, extPowerPresent()};
     Event ev[4];
     int n = 0;
     // Buttons (active low). Cancel: press. SOS: hold 2 s (ASSUMPTION: avoids accidental SOS).
