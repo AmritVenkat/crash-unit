@@ -181,11 +181,37 @@ static void test_event_id_matches_python() {
   TEST_ASSERT_EQUAL_STRING("003e1905", id);
 }
 
+static void test_event_id_with_boot_and_seq_matches_python() {
+  char id[9];
+  // python: event_id("CG-1A2B3C", 12, boot=7, seq=1) and event_id("CU-0001", 1797000031, boot=42, seq=3)
+  makeEventIdEx("CG-1A2B3C", 12L, 7, 1, id);
+  TEST_ASSERT_EQUAL_STRING("1878e9bc", id);
+  makeEventIdEx("CU-0001", 1797000031L, 42, 3, id);
+  TEST_ASSERT_EQUAL_STRING("d529c872", id);
+}
+
+static void test_outbox_blob_round_trip() {
+  Outbox a, b;
+  AlertMsg m = {};
+  std::snprintf(m.event_id, sizeof m.event_id, "abcd1234");
+  std::snprintf(m.device_id, sizeof m.device_id, "CU-0001");
+  TEST_ASSERT_TRUE(a.enqueue(m, 0));
+  TEST_ASSERT_TRUE(a.takeDirty());
+  static unsigned char blob[sizeof(Outbox)];
+  a.saveBlob(blob);
+  TEST_ASSERT_TRUE(b.restoreBlob(blob, a.blobSize()));
+  TEST_ASSERT_EQUAL_INT(1, b.pending());
+  TEST_ASSERT_FALSE(b.enqueue(m, 1));                 // restored ids still dedupe
+  TEST_ASSERT_FALSE(b.restoreBlob(blob, a.blobSize() - 1));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_classify_boundaries);
   RUN_TEST(test_all_vectors);
   RUN_TEST(test_outbox_schedule_matches_python);
   RUN_TEST(test_event_id_matches_python);
+  RUN_TEST(test_event_id_with_boot_and_seq_matches_python);
+  RUN_TEST(test_outbox_blob_round_trip);
   return UNITY_END();
 }
