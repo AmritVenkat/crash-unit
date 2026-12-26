@@ -1,11 +1,13 @@
 package org.crashguard.companion
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -14,10 +16,14 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
@@ -27,6 +33,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.telephony.SmsManager
 import java.net.HttpURLConnection
 import java.net.URL
@@ -57,6 +64,13 @@ class LinkService : Service() {
         private const val CH_LINK = "link"
         private const val CH_ALERT = "alert"
         private const val NOTE_ID = 1
+        private const val SCAN_GAP_MS = 7_000L         // Android blocks an app that starts over 5 scans in 30 s
+
+        private fun has(ctx: Context, p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        fun mayLocate(ctx: Context) = has(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ||
+            (Build.VERSION.SDK_INT >= 31 && has(ctx, Manifest.permission.ACCESS_COARSE_LOCATION))
+        fun mayUseBluetooth(ctx: Context) = Build.VERSION.SDK_INT < 31 ||
+            (has(ctx, Manifest.permission.BLUETOOTH_SCAN) && has(ctx, Manifest.permission.BLUETOOTH_CONNECT))
 
         @Volatile var running = false
         @Volatile var status = "Stopped"
@@ -89,41 +103,69 @@ class LinkService : Service() {
     private val delivered = mutableSetOf<String>()
     private val inFlight = mutableSetOf<String>()
     private var scanning = false
+    private var lastScan = 0L
+    private var board: BluetoothDevice? = null      // the unit this ride is linked to
+    private var failures = 0
+    private var located = false
+    private val retry = Runnable { attempt() }
+
+    private val btState = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, i: Intent) {
+            when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                BluetoothAdapter.STATE_ON -> { failures = 0; attempt() }
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                    main.removeCallbacks(retry)
+                    scanning = false                 // the system has already stopped the scan
+                    drop()
+                    setStatus("Bluetooth is off")
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "stop") {
+        channels()
+        if (!mayUseBluetooth(this) || !goForeground(linkNote(if (running) status else "Looking for the board"))) {
+            note("Android stopped the link. Open the app and link again")
             stopSelf()
             return START_NOT_STICKY
         }
-        channels()
-        val n = linkNote("Looking for the board")
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(NOTE_ID, n)
-        }
         if (!running) {
             running = true
-            startLocation()
-            scan()
+            registerReceiver(btState, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            attempt()
             main.postDelayed(fixPump, 2000)
         }
+        startLocation()
         return START_STICKY
     }
 
     override fun onDestroy() {
+        if (running) unregisterReceiver(btState)
         running = false
         main.removeCallbacksAndMessages(null)
         stopScan()
         (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(locListener)
-        gatt?.close()
-        gatt = null
+        drop()
         setStatus("Stopped")
         io.shutdown()
         super.onDestroy()
+    }
+
+    /**
+     * Android 14 refuses the location type when it restarts this service in the background. The Bluetooth link still
+     * works then; the position comes back when the app is opened (MainActivity starts the service again).
+     */
+    private fun goForeground(n: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < 29) { startForeground(NOTE_ID, n); return true }
+        val ble = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val types = if (mayLocate(this)) listOf(ble or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, ble) else listOf(ble)
+        return types.any {
+            try { startForeground(NOTE_ID, n, it); true }
+            catch (e: SecurityException) { false } catch (e: IllegalStateException) { false }
+        }
     }
 
     // ------------------------------------------------------------------ notifications
@@ -160,9 +202,11 @@ class LinkService : Service() {
     }
 
     private fun startLocation() {
+        if (located || !mayLocate(this)) return
+        located = true
         val lm = getSystemService(LOCATION_SERVICE) as LocationManager
         for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-            if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 2000L, 0f, locListener, Looper.getMainLooper())
+            if (p in lm.allProviders) lm.requestLocationUpdates(p, 2000L, 0f, locListener, Looper.getMainLooper())
         }
     }
 
@@ -192,21 +236,40 @@ class LinkService : Service() {
         }
 
         override fun onScanFailed(errorCode: Int) {
+            scanning = false
             setStatus("Bluetooth scan failed ($errorCode). Retrying")
-            main.postDelayed({ scan() }, 5000)
+            later()
         }
     }
 
-    private fun scan() {
-        if (!running || scanning) return
+    /** Try to reach the unit now: the one this ride is linked to, or else look for one. */
+    private fun attempt() {
+        main.removeCallbacks(retry)
+        if (!running) return
         val bt = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
-        if (bt == null || !bt.isEnabled) {
-            setStatus("Bluetooth is off")
-            main.postDelayed({ scan() }, 5000)
+        if (bt == null || !bt.isEnabled) return setStatus("Bluetooth is off")      // btState calls again when it is on
+        val d = board
+        // Quick tries first. After 3 failures let the phone wait for the unit: no time limit and little battery.
+        if (d != null) connect(d, waiting = failures >= 3) else scan(bt)
+    }
+
+    private fun later() {
+        main.removeCallbacks(retry)
+        if (running) main.postDelayed(retry, minOf(2_000L shl minOf(failures, 5), 60_000L))
+    }
+
+    private fun scan(bt: BluetoothAdapter) {
+        if (scanning) return
+        val wait = lastScan + SCAN_GAP_MS - SystemClock.elapsedRealtime()
+        if (lastScan != 0L && wait > 0) {
+            main.postDelayed(retry, wait)
             return
         }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        bt.bluetoothLeScanner?.startScan(null, settings, scanCb)
+        // Android stops a scan without a filter when the screen turns off. The unit advertises this service.
+        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(NUS)).build()
+        lastScan = SystemClock.elapsedRealtime()
+        bt.bluetoothLeScanner?.startScan(listOf(filter), settings, scanCb) ?: return later()
         scanning = true
         setStatus("Looking for the board")
     }
@@ -217,29 +280,42 @@ class LinkService : Service() {
         (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(scanCb)
     }
 
-    private fun connect(d: BluetoothDevice) {
-        setStatus("Connecting to ${boardName ?: d.address}")
-        gatt = d.connectGatt(this, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+    private fun connect(d: BluetoothDevice, waiting: Boolean = false) {
+        drop()
+        board = d
+        setStatus(if (waiting) "Board out of reach. Waiting for it" else "Connecting to ${boardName ?: d.address}")
+        gatt = d.connectGatt(this, waiting, gattCb, BluetoothDevice.TRANSPORT_LE)
+        if (gatt == null) { failures++; later() }
     }
 
-    private fun relink() {
+    /** Every old connection must be closed: Android has few slots, and a leaked one blocks the next connect. */
+    private fun drop() {
         rx = null
         gatt?.close()
         gatt = null
         synchronized(queue) { queue.clear(); writing = false }
+        synchronized(inbox) { inbox.setLength(0) }
+    }
+
+    private fun relink() {
+        drop()
+        failures++
         if (running) {
-            setStatus("Board out of reach. Looking again")
-            main.postDelayed({ scan() }, 3000)
+            setStatus("Board out of reach. Trying again")
+            later()
         }
     }
 
     private val gattCb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, st: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                g.requestMtu(247)
+                if (!g.requestMtu(247)) g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                note("Board disconnected")
-                main.post { relink() }
+                main.post {
+                    if (g !== gatt) return@post              // a late message from a connection already closed
+                    note("Board disconnected (code $st)")
+                    relink()
+                }
             }
         }
 
@@ -257,6 +333,8 @@ class LinkService : Service() {
                 g.disconnect()
                 return
             }
+            main.post { failures = 0 }
+            synchronized(queue) { writing = true }           // one GATT operation at a time: hold back position lines
             g.setCharacteristicNotification(tx, true)
             val d = tx.getDescriptor(CCCD)
             if (Build.VERSION.SDK_INT >= 33) {
