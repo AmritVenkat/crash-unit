@@ -1,0 +1,79 @@
+1
+00:00:00,326 --> 00:00:06,236
+In 2023, India lost about one lakh seventy-three thousand people on its roads.
+
+2
+00:00:06,336 --> 00:00:12,246
+When a rider falls alone at night, nobody may see it. Help waits for a phone call.
+
+3
+00:00:12,616 --> 00:00:19,524
+CrashGuard is a small unit fixed to the vehicle. It detects the crash and rates how bad it is.
+
+4
+00:00:19,624 --> 00:00:26,532
+The rider has 15 seconds to cancel. If nobody does, it sends the location by 4G, or by SMS.
+
+5
+00:00:27,572 --> 00:00:32,476
+This is our test bench: a virtual board running the same detector as the real unit.
+
+6
+00:00:33,196 --> 00:00:44,738
+Top: a bike slides out on a night highway. Below: another bike rides over potholes.
+
+7
+00:00:44,838 --> 00:00:54,420
+The bike goes down. The unit checks that the rider is not moving.
+
+8
+00:00:54,520 --> 00:01:00,956
+Now the buzzer sounds, and the 15-second countdown starts.
+
+9
+00:01:01,056 --> 00:01:12,439
+Potholes do not set it off. Nobody presses CANCEL on the bike that fell.
+
+10
+00:01:12,539 --> 00:01:16,980
+The alert goes out and reaches the control room.
+
+11
+00:01:18,626 --> 00:01:24,530
+The dispatcher sees the severity, the location and who to send.
+
+12
+00:01:24,630 --> 00:01:31,532
+The server offers the job to the ambulance that is fastest by road. The crew has 60 seconds to accept.
+
+13
+00:01:31,632 --> 00:01:38,544
+It also suggests a hospital by severity. The dispatcher always makes the final decision.
+
+14
+00:01:39,507 --> 00:01:46,418
+The family gets a private link with live status: ambulance, hospital and location.
+
+15
+00:01:48,348 --> 00:01:55,253
+The digital twin tests this at scale: five cities, 100 simulated ambulances.
+
+16
+00:01:55,353 --> 00:02:01,256
+On the server, a machine-learning model adds a second opinion on every crash.
+
+17
+00:02:02,013 --> 00:02:09,931
+The Android app rings the phone when a crash is reported, and guides you through building the unit.
+
+18
+00:02:10,214 --> 00:02:17,123
+On a public dataset of real falls it caught four of four, with no false alarms in seven hard rides.
+
+19
+00:02:17,223 --> 00:02:24,135
+We tuned it on that same data, and no hardware is built yet. So the next step is proof on the road.
+
+20
+00:02:24,423 --> 00:02:32,334
+Next, we build five units and measure how fast help is told. CrashGuard: when nobody sees the crash.

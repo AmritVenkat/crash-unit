@@ -1,43 +1,41 @@
-# Demo video script (2:00)
+# Demo video script (2:32)
 
-Everything shown runs from this repo. Any shot of simulated data carries an on-screen label: **"SIMULATED"**.
-No shots of hardware until it exists. If the team builds it before recording, replace shot 4 with the real unit and say so.
+This matches `docs/video/crashguard_demo.mp4`. The captions are in the video, and also in
+`docs/video/crashguard_demo.srt`. There is no sound: read the lines below over it. Each line fits its time slot.
 
-**Setup before recording:**
-1. Run `uvicorn dashboard.app:app --port 8000`.
-2. Open the dispatcher view (`/`) in one browser window and the ambulance view (`/ambulance`) in another.
-3. Open one terminal in the repo root.
-4. To reset between takes, run `curl -X DELETE localhost:8000/api/incidents`.
-
-## 0:00–0:20 Problem (20 s)
-
-| time | screen | voice-over |
+| time | screen | say |
 |---|---|---|
-| 0:00 | Title card: "1.73 lakh road deaths in India in 2023. 45 % were two-wheeler riders." (source on screen: MoRTH 2023) | "In 2023, India lost about one lakh seventy-three thousand people on its roads. Nearly half were on two-wheelers, and most died on rural roads." |
-| 0:10 | Map of an empty NH48 stretch at night (OSM screenshot) | "After a solo fall at night, nobody calls. And when someone does, the dispatcher doesn't know how bad it is." |
+| 0:00 | Title card | In 2023, India lost about one lakh seventy-three thousand people on its roads. |
+| 0:06 | Title card | When a rider falls alone at night, nobody may see it. Help waits for a phone call. |
+| 0:12 | Animated circuit | CrashGuard is a small unit fixed to the vehicle. It detects the crash and rates how bad it is. |
+| 0:19 | Animated circuit | The rider has 15 seconds to cancel. If nobody does, it sends the location by 4G, or by SMS. |
+| 0:27 | Test bench (`/lab`) | This is our test bench: a virtual board running the same detector as the real unit. |
+| 0:33 | Test bench (`/lab`) | Top: a bike slides out on a night highway. Below: another bike rides over potholes. |
+| 0:44 | Test bench (`/lab`) | The bike goes down. The unit checks that the rider is not moving. |
+| 0:54 | Test bench (`/lab`) | Now the buzzer sounds, and the 15-second countdown starts. |
+| 1:01 | Test bench (`/lab`) | Potholes do not set it off. Nobody presses CANCEL on the bike that fell. |
+| 1:12 | Test bench (`/lab`) | The alert goes out and reaches the control room. |
+| 1:18 | Control room (`/control`) | The dispatcher sees the severity, the location and who to send. |
+| 1:24 | Control room (`/control`) | The server offers the job to the ambulance that is fastest by road. The crew has 60 seconds to accept. |
+| 1:31 | Control room (`/control`) | It also suggests a hospital by severity. The dispatcher always makes the final decision. |
+| 1:39 | Family page (`/track`) | The family gets a private link with live status: ambulance, hospital and location. |
+| 1:48 | Digital twin (`/admin`) | The digital twin tests this at scale: five cities, 100 simulated ambulances. |
+| 1:55 | Digital twin (`/admin`) | On the server, a machine-learning model adds a second opinion on every crash. |
+| 2:02 | Android app | The Android app rings the phone when a crash is reported, and guides you through building the unit. |
+| 2:10 | Results | On a public dataset of real falls it caught four of four, with no false alarms in seven hard rides. |
+| 2:17 | Results | We tuned it on that same data, and no hardware is built yet. So the next step is proof on the road. |
+| 2:24 | Closing card | Next, we build five units and measure how fast help is told. CrashGuard: when nobody sees the crash. |
 
-## 0:20–1:30 Working demo (70 s)
+## Replace the app card with your phone (from the line "The Android app rings the phone")
 
-| time | screen | command / action | voice-over |
-|---|---|---|---|
-| 0:20 | README animated circuit (`docs/animated-circuit.svg`) | — | "Our unit bolts to the chassis. It detects the crash, estimates severity, waits fifteen seconds for a cancel, then alerts by 4G, or SMS if data fails." |
-| 0:30 | Terminal, label SIMULATED | `python sim/replay.py --scenario tw_fall --post http://localhost:8000 --channel sms --realtime` | "Here's a simulated two-wheeler crash. Impact, the bike goes down, the rider doesn't move. The buzzer starts the fifteen-second cancel window." |
-| 0:50 | Terminal countdown finishes, SMS line visible | — | "No cancel, so it sends this: one SMS, seventy characters, with location, severity and a checksum." |
-| 0:58 | Dispatcher view: YELLOW two-wheeler appears | click it | "The dispatcher sees YELLOW, rider down, ALS ambulance suggested, nearest emergency hospital, and the route estimate." |
-| 1:08 | Terminal | `python sim/replay.py --scenario car_rollover --post http://localhost:8000` | "A car rollover: RED, with extrication and fire rescue flagged, routed to a trauma-capable centre. That capability is marked unverified, because we refuse to guess." |
-| 1:18 | Dispatcher: click "Call-back to verify". Then switch to the ambulance window | — | "One click logs a call-back. The ambulance crew gets the same job, read-only." |
-| 1:24 | Terminal | `python sim/replay.py --scenario car_cancel` | "And if it's a false alarm, the occupant cancels and nothing is sent." |
+1. Start the dashboard. In the app, turn on alerts with the code from `/phone`.
+2. Lock the phone. Film it with a second phone, held sideways.
+3. In `/lab`, launch "Night highway: bike slides out, rider down". The phone should ring after about 35 seconds.
+4. Cut to about 8 seconds: the locked phone, then the red crash screen.
 
-## 1:30–2:00 Impact and next steps (30 s)
+## Before you submit
 
-| time | screen | voice-over |
-|---|---|---|
-| 1:30 | `docs/RESULTS.md` table | "On a public dataset of real motorcycle falls we caught four of four, with no false alarms in seven hard-riding runs. We tuned two fixes on that same data, and the README says so." |
-| 1:42 | `hardware/BOM.md` total | "Parts cost about six thousand four hundred rupees. Fleet operators and AIS-140 device makers can deploy it first." |
-| 1:52 | Closing card: "Next: build 5 units, a 4-week fleet pilot on NH48" | "Next: build five units and run a four-week pilot that measures time to notification." |
-
-**Recording notes:**
-- 1080p screen capture.
-- Increase the terminal font size.
-- Keep each shot's command visible for at least 2 s.
-- Do not speed up the 15 s countdown without a "sped up" label.
+- Check the 2023 road-death numbers against the MoRTH PDF.
+- Keep the lines "we tuned it on that same data" and "no hardware is built yet". Judges can read both in the README.
+- If you build the starter kit first, film it and change that line.
+- Everything marked SIMULATED DATA comes from the simulator. Do not call it a real crash.
