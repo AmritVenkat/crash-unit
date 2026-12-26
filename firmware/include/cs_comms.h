@@ -33,6 +33,7 @@ int buildJson(const AlertMsg& m, char* out, size_t cap);
 
 typedef bool (*SendHttpFn)(const AlertMsg& m);
 typedef bool (*SendSmsFn)(const char* text);
+typedef bool (*SaveFn)();   // write saveBlob() to flash; true if it was stored
 
 class Outbox {
  public:
@@ -41,7 +42,9 @@ class Outbox {
   void tick(double now, SendHttpFn http, SendSmsFn sms);
   int pending() const;
   // Persistence (the firmware stores this blob in NVS so queued alerts survive a reset).
-  bool takeDirty() { bool d = dirty_; dirty_ = false; return d; }
+  void flush(SaveFn save) { if (dirty_ && save()) dirty_ = false; }   // stays dirty if the write failed
+  // Save, THEN send, then save the result: a power cut during a slow send cannot lose an alert.
+  void service(double now, SendHttpFn http, SendSmsFn sms, SaveFn save) { flush(save); tick(now, http, sms); flush(save); }
   size_t blobSize() const { return sizeof items_; }
   void saveBlob(void* out) const;
   bool restoreBlob(const void* in, size_t n);   // due times reset to 0: retried at once after boot

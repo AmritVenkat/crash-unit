@@ -133,3 +133,38 @@ def test_event_id_with_boot_and_seq_is_unique_without_a_clock():
     c = event_id("CG-1A2B3C", 12, boot=7, seq=2)
     assert len({a, b, c}) == 3
     assert event_id("CG-1A2B3C", 12) == event_id("CG-1A2B3C", 12, boot=None)   # old form unchanged
+
+
+# ---- power loss: same drill as test_outbox_saves_before_it_sends_and_recovers in the C++ suite
+def test_outbox_saves_before_it_sends_and_recovers():
+    order, flash = [], {}
+
+    def save(ob):
+        order.append("S")
+        flash["blob"] = ob.dump()
+        return True
+
+    def http(ok):
+        return lambda p: order.append("H") or ok
+
+    a = Outbox()
+    a.enqueue(build_payload(alert(), "CU-0001", EPOCH), 100.0)
+    a.service(100.0, http(False), lambda t: True, save)
+    assert order == ["S", "H"]
+    b = Outbox()                       # power lost: only the flash copy is left
+    b.restore(flash["blob"])
+    assert b.pending == 1
+    assert b.enqueue(build_payload(alert(), "CU-0001", EPOCH)) is False      # still de-duplicated
+    b.service(0.0, http(True), lambda t: True, save)
+    assert order == ["S", "H", "H", "S"]
+    c = Outbox()
+    c.restore(flash["blob"])
+    assert c.pending == 0
+
+
+def test_outbox_sends_even_if_flash_fails():
+    order = []
+    ob = Outbox()
+    ob.enqueue(build_payload(alert(), "CU-0001", EPOCH))
+    ob.service(0.0, lambda p: order.append("H") or False, lambda t: True, lambda o: order.append("x") or False)
+    assert order == ["x", "H", "x"]

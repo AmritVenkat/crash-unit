@@ -190,13 +190,61 @@ static void test_event_id_with_boot_and_seq_matches_python() {
   TEST_ASSERT_EQUAL_STRING("d529c872", id);
 }
 
+// Power-loss drill: "flash" is what survives; the outbox object is what a reset destroys.
+static Outbox* g_ob;
+static unsigned char g_flash[sizeof(Outbox)];
+static char g_order[16];
+static int g_n_order;
+static bool g_flash_ok;
+static bool flash_save() {
+  g_order[g_n_order++] = g_flash_ok ? 'S' : 'x';
+  if (g_flash_ok) g_ob->saveBlob(g_flash);
+  return g_flash_ok;
+}
+static bool http_fail_logged(const AlertMsg&) { g_order[g_n_order++] = 'H'; return false; }
+static bool http_ok_logged(const AlertMsg&) { g_order[g_n_order++] = 'H'; return true; }
+
+static void test_outbox_saves_before_it_sends_and_recovers() {
+  AlertMsg m = {};
+  std::snprintf(m.event_id, sizeof m.event_id, "abcd1234");
+  Outbox a;
+  g_ob = &a;
+  g_flash_ok = true;
+  std::memset(g_order, 0, sizeof g_order);
+  g_n_order = 0;
+  a.enqueue(m, 100);
+  a.service(100, http_fail_logged, sms_ok, flash_save);
+  TEST_ASSERT_EQUAL_STRING("SH", g_order);              // saved first, then sent
+  Outbox b;                                             // power lost: only the flash copy is left
+  g_ob = &b;
+  TEST_ASSERT_TRUE(b.restoreBlob(g_flash, b.blobSize()));
+  TEST_ASSERT_EQUAL_INT(1, b.pending());
+  b.service(0, http_ok_logged, sms_ok, flash_save);     // retried at once after boot
+  TEST_ASSERT_EQUAL_STRING("SHHS", g_order);            // sent, then the ack is saved
+  Outbox c;
+  TEST_ASSERT_TRUE(c.restoreBlob(g_flash, c.blobSize()));
+  TEST_ASSERT_EQUAL_INT(0, c.pending());                // delivered alerts do not come back
+}
+
+static void test_outbox_sends_even_if_flash_fails() {
+  AlertMsg m = {};
+  std::snprintf(m.event_id, sizeof m.event_id, "abcd1234");
+  Outbox a;
+  g_ob = &a;
+  g_flash_ok = false;
+  std::memset(g_order, 0, sizeof g_order);
+  g_n_order = 0;
+  a.enqueue(m, 0);
+  a.service(0, http_fail_logged, sms_ok, flash_save);
+  TEST_ASSERT_EQUAL_STRING("xHx", g_order);             // still sent, and the save is tried again
+}
+
 static void test_outbox_blob_round_trip() {
   Outbox a, b;
   AlertMsg m = {};
   std::snprintf(m.event_id, sizeof m.event_id, "abcd1234");
   std::snprintf(m.device_id, sizeof m.device_id, "CU-0001");
   TEST_ASSERT_TRUE(a.enqueue(m, 0));
-  TEST_ASSERT_TRUE(a.takeDirty());
   static unsigned char blob[sizeof(Outbox)];
   a.saveBlob(blob);
   TEST_ASSERT_TRUE(b.restoreBlob(blob, a.blobSize()));
@@ -213,5 +261,7 @@ int main(int, char**) {
   RUN_TEST(test_event_id_matches_python);
   RUN_TEST(test_event_id_with_boot_and_seq_matches_python);
   RUN_TEST(test_outbox_blob_round_trip);
+  RUN_TEST(test_outbox_saves_before_it_sends_and_recovers);
+  RUN_TEST(test_outbox_sends_even_if_flash_fails);
   return UNITY_END();
 }

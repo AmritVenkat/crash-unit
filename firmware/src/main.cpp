@@ -38,6 +38,11 @@
 using namespace cs;
 
 #define CS_FW_VERSION "cs-fw 0.4.0"
+#ifdef CS_LOG_IMU
+#define CS_BAUD 460800   // 200 lines/s do not fit in 115200
+#else
+#define CS_BAUD 115200
+#endif
 #ifndef CS_TELEMETRY_URL
 #define CS_TELEMETRY_URL "http://YOUR-SERVER:8000/api/telemetry"   // add it to device_config.h
 #endif
@@ -46,6 +51,7 @@ using namespace cs;
 static Detector& det = *new Detector(CS_PROFILE);
 static Outbox outbox;             // owned by the comms task only
 static QueueHandle_t alert_q;     // loop task -> comms task
+struct QueuedAlert { AlertMsg msg; int slot; };   // slot = its copy in flash, see saveInbox()
 static Preferences prefs;
 static char dev_id[24];
 static uint32_t boot_count = 0, alert_seq = 0;
@@ -195,6 +201,18 @@ static bool sendHttp(const AlertMsg& m) {
 static bool sendSms(const char* text) { return hw::modemSendSms(CS_SMS_NUMBER, text); }
 #endif
 
+// The comms task can be stuck in a slow send for a minute, so each new alert goes to flash straight from the
+// detector task. The copy is removed once the outbox holding the same alert is in flash. One NVS write takes
+// milliseconds and the detector is in its 30 s cooldown at that point.
+static const char* inboxKey(int slot) {
+  static const char* KEYS[Outbox::CAP] = {"in0", "in1", "in2", "in3", "in4", "in5", "in6", "in7"};
+  return KEYS[slot];
+}
+
+static bool saveInbox(const QueuedAlert& q) {
+  return prefs.putBytes(inboxKey(q.slot), &q.msg, sizeof q.msg) == sizeof q.msg;
+}
+
 static void handle(const Event& e) {
   switch (e.kind) {
     case Kind::PRE_ALERT:
@@ -219,10 +237,14 @@ static void handle(const Event& e) {
 #if defined(CS_STARTER) && !defined(CS_WOKWI)
       if (!epoch && time(nullptr) > 1700000000) epoch = (long)time(nullptr);  // NTP over Wi-Fi
 #endif
-      AlertMsg m = makeAlertMsg(e, CS_PROFILE, dev_id, epoch ? epoch : (long)e.t, boot_count, ++alert_seq);
+      QueuedAlert q;
+      q.msg = makeAlertMsg(e, CS_PROFILE, dev_id, epoch ? epoch : (long)e.t, boot_count, ++alert_seq);
+      q.slot = alert_seq % Outbox::CAP;
+      const AlertMsg& m = q.msg;
+      if (!saveInbox(q)) Serial.println("[flash] alert NOT saved: it will still be sent");
       ev_bits |= e.data.manual_trigger ? (EV_ALERT | EV_SOS) : EV_ALERT;
       det_state = 3;
-      if (xQueueSend(alert_q, &m, 0) != pdTRUE) {   // never block the detector
+      if (xQueueSend(alert_q, &q, 0) != pdTRUE) {   // never block the detector
         ev_bits |= EV_QUEUE_FULL;
         Serial.printf("[%.2f] ALERT NOT QUEUED: comms queue full\n", e.t);
       }
@@ -235,10 +257,12 @@ static void handle(const Event& e) {
 }
 
 // ---------------------------------------------------------------- comms task (core 0)
-static void saveOutbox() {
+static bool saveOutbox() {
   const size_t n = outbox.blobSize();
   outbox.saveBlob(nvs_blob);
-  prefs.putBytes("outbox", nvs_blob, n);
+  if (prefs.putBytes("outbox", nvs_blob, n) == n) return true;
+  Serial.println("[flash] outbox NOT saved: will try again");
+  return false;
 }
 
 static const char* resetReason() {
@@ -299,11 +323,13 @@ static void sendTelemetry() {
 #endif
 
 static void commsTask(void*) {
-  AlertMsg m;
+  QueuedAlert q;
   double last_tick = 0, last_tel = 0;
   for (;;) {
-    while (xQueueReceive(alert_q, &m, 0) == pdTRUE) {
-      if (!outbox.enqueue(m, nowS())) {
+    while (xQueueReceive(alert_q, &q, 0) == pdTRUE) {
+      if (outbox.enqueue(q.msg, nowS())) {
+        if (saveOutbox()) prefs.remove(inboxKey(q.slot));
+      } else {
         ev_bits |= EV_QUEUE_FULL;   // full or duplicate: the LED pattern and telemetry say so
         Serial.println("[comms] outbox refused an alert (full or duplicate)");
       }
@@ -311,10 +337,9 @@ static void commsTask(void*) {
     const double t = nowS();
     if (outbox.pending() && t - last_tick >= 1.0) {
       last_tick = t;
-      outbox.tick(t, sendHttp, sendSms);   // blocking I/O lives here, never on the detector loop
+      outbox.service(t, sendHttp, sendSms, saveOutbox);   // saves before it sends; blocking I/O lives here, never on the detector loop
     }
     outbox_pending = outbox.pending();
-    if (outbox.takeDirty()) saveOutbox();
 #ifdef CS_PHONE_LINK
     phone::poll();
     static double last_status = 0;
@@ -350,18 +375,29 @@ static void initIdentity() {
   const size_t n = prefs.getBytesLength("outbox");
   if (n && n == outbox.blobSize() && prefs.getBytes("outbox", nvs_blob, n) == n && outbox.restoreBlob(nvs_blob, n)) {
     Serial.printf("restored %d queued alert(s) from flash\n", outbox.pending());
+  } else if (n) {
+    Serial.println("[flash] saved outbox has another layout (new firmware): not restored");
+  }
+  for (int i = 0; i < Outbox::CAP; i++) {   // alerts saved by the detector but not yet taken by the outbox
+    QueuedAlert q;
+    q.slot = i;
+    if (prefs.getBytesLength(inboxKey(i)) != sizeof q.msg) continue;
+    prefs.getBytes(inboxKey(i), &q.msg, sizeof q.msg);
+    const bool added = outbox.enqueue(q.msg, 0);
+    if (added) Serial.printf("restored alert %s from flash\n", q.msg.event_id);
+    if ((!added && outbox.pending() < Outbox::CAP) || (added && saveOutbox())) prefs.remove(inboxKey(i));
   }
 }
 
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(CS_BAUD);
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_BTN_CANCEL, INPUT_PULLUP);
   pinMode(PIN_BTN_SOS, INPUT_PULLUP);
   analogSetAttenuation(ADC_11db);
   initIdentity();
-  alert_q = xQueueCreate(Outbox::CAP, sizeof(AlertMsg));
+  alert_q = xQueueCreate(Outbox::CAP, sizeof(QueuedAlert));
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_HZ);
   mpu_ok = hw::mpuBegin();
 #if defined(CS_WOKWI)
@@ -484,6 +520,10 @@ void loop() {
     }
 #endif
     Sample s{now_us / 1e6, a.x, a.y, a.z, g.x, g.y, g.z, hg.x, hg.y, hg.z, speed, lat, lon, age, extPowerPresent()};
+#ifdef CS_LOG_IMU   // raw 200 Hz log for sim/crashsense/eval_holdout.py
+    Serial.printf("IMU,%lu,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,", (unsigned long)(now_us / 1000), a.x, a.y, a.z, g.x, g.y, g.z);
+    if (std::isnan(speed)) Serial.print("\n"); else Serial.printf("%.1f\n", speed);
+#endif
     Event ev[4];
     int n = 0;
     // Buttons (active low). Cancel: press. SOS: hold 2 s (ASSUMPTION: avoids accidental SOS).
