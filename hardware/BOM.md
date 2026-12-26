@@ -12,8 +12,8 @@
 | 1 | ESP32 DevKit V1 (ESP32-WROOM-32) | main controller: 200 Hz detector, comms logic | 450 | ESP32-S3 DevKit (pin map changes); LilyGO T-A7670 (ESP32 + modem + 18650 holder on one board) ≈ 3,000 replaces items 1, 5, 8 |
 | 2 | MPU6050 breakout (GY-521) | ±16 g accel + ±2000 deg/s gyro: impact, tilt, inactivity | 150 | MPU6500 / ICM-20600 breakout (check register differences) |
 | 3 | ADXL375 breakout (±200 g) | high-g channel: true peak and Delta-V when the MPU6050 clips at 16 g | 2,300 (imported) | H3LIS331DL ±400 g breakout ≈ 1,500 (needs a driver change); or **omit** (−2,300): severity above 16 g is then under-estimated and flagged |
-| 4 | u-blox NEO-6M GPS breakout + ceramic antenna | location, speed (speed gate, auto-zero), UTC time | 350 | NEO-M8N ≈ 900 (faster fix, multi-GNSS incl. NavIC on some variants – check) |
-| 5 | 4G LTE Cat-1 modem breakout, A7670 class, 5 V input board | HTTP alert + SMS fallback | 1,600 | SIM7600 breakout ≈ 3,500 (Cat-4, wider bands); A7670 variants differ in LTE bands: check Indian bands B1/B3/B5/B8/B40/B41 |
+| 4 | ATGM336H GPS breakout + ceramic antenna (same wiring as NEO-6M; check it runs at 9600 baud) | location, speed (speed gate, auto-zero), UTC time | 350 | NEO-6M (GPS only, often cloned); NEO-M8N ≈ 900 (faster fix, multi-GNSS incl. NavIC on some variants – check) |
+| 5 | 4G LTE Cat-1 modem breakout, **A7670G**, 5 V input board (not A7670E: no band 40, which Jio and Airtel rely on) | HTTP alert + SMS fallback | 1,600 | SIM7600 breakout ≈ 3,500 (Cat-4, wider bands); A7670 variants differ in LTE bands: check Indian bands B1/B3/B5/B8/B40/B41 |
 | 6 | LTE antenna (u.FL to SMA, external) | modem coverage from inside the vehicle | 200 | — |
 | 7 | 12 V to 5 V buck converter, 3 A (MP1584 / LM2596 module) | runs the unit from the vehicle supply | 80 | automotive-rated DC-DC (wider input, load-dump tolerant) ≈ 400 |
 | 8 | 1S Li-ion 18650, 2600 mAh, protected | backup power when 12 V is cut in the crash | 250 | LiFePO4 18650 (3.2 V, safer chemistry in a hot cabin; needs a LiFePO4 charger and a boost for 5 V) |
