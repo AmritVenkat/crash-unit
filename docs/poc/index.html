@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CrashGuard: proof of concept</title>
+<style>
+  @page { size: A4; margin: 0; }
+  :root {
+    --ink: #15181d; --ink2: #3b4250; --mute: #6b7280; --rule: #d9dce1; --wash: #f3f4f6;
+    --sig: #d9480f; --sig-wash: #fff1e8; --go: #2f7d4f; --warn: #b7791f; --stop: #c0392b;
+    --night: #0d1117;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: var(--ink); font-size: 10pt; line-height: 1.5;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; background: #888; }
+  .page { width: 210mm; height: 297mm; padding: 16mm 17mm 14mm; position: relative; overflow: hidden;
+          background: #fff; page-break-after: always; margin: 0 auto; }
+  .page:last-child { page-break-after: auto; }
+  h1, h2, h3 { font-family: Georgia, "Cambria", serif; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+  h2 { font-size: 21pt; line-height: 1.15; margin-bottom: 4mm; }
+  h3 { font-size: 12pt; margin: 0 0 1.5mm; }
+  p { margin: 0 0 3mm; }
+  .kicker { font-family: Bahnschrift, "Segoe UI", sans-serif; font-size: 8.5pt; letter-spacing: 0.14em;
+            text-transform: uppercase; color: var(--sig); font-weight: 600; margin-bottom: 2.5mm; }
+  .lede { font-size: 11.5pt; color: var(--ink2); max-width: 150mm; margin-bottom: 6mm; }
+  .num { font-family: Bahnschrift, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+  .foot { position: absolute; left: 17mm; right: 17mm; bottom: 8mm; display: flex; justify-content: space-between;
+          font-size: 7.5pt; color: var(--mute); border-top: 0.3mm solid var(--rule); padding-top: 2mm; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; }
+  .cols3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; }
+  .shot { width: 100%; display: block; border-radius: 1.5mm; border: 0.3mm solid #c9ccd2; }
+  .cap { font-size: 8pt; color: var(--mute); margin-top: 1.5mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.8pt; }
+  th { text-align: left; font-weight: 600; color: var(--ink2); border-bottom: 0.4mm solid var(--ink); padding: 1.6mm 2mm 1.6mm 0; }
+  td { border-bottom: 0.25mm solid var(--rule); padding: 1.6mm 2mm 1.6mm 0; vertical-align: top; }
+  .tag { display: inline-block; font-family: Bahnschrift, sans-serif; font-size: 7.5pt; font-weight: 600;
+         letter-spacing: 0.04em; padding: 0.3mm 1.8mm; border-radius: 1mm; white-space: nowrap; }
+  .t-done { background: #e3f1e8; color: var(--go); } .t-part { background: #fdf0d8; color: var(--warn); }
+  .t-next { background: #eceef2; color: var(--ink2); } .t-sim { background: #fdf0d8; color: var(--warn); }
+  .t-real { background: #e3f1e8; color: var(--go); }
+  ul.plain { margin: 0 0 3mm; padding-left: 4.5mm; } ul.plain li { margin-bottom: 1.3mm; }
+  .note { background: var(--wash); border-radius: 1.5mm; padding: 3.5mm 4mm; font-size: 9pt; color: var(--ink2); }
+  .pull { font-family: Georgia, serif; font-size: 13pt; line-height: 1.4; color: var(--ink);
+          border-left: 0; padding: 0; margin: 0 0 4mm; }
+
+  /* cover */
+  .cover { background: var(--night); color: #e8eaee; padding: 0; }
+  .cover .top { padding: 22mm 18mm 0; }
+  .cover .kicker { color: #ff8a50; }
+  .cover h1 { font-size: 46pt; line-height: 1; color: #fff; margin: 3mm 0 5mm; }
+  .cover .sub { font-family: Georgia, serif; font-size: 17pt; line-height: 1.35; color: #c9ced8; max-width: 150mm; }
+  .cover .hero { position: absolute; left: 18mm; right: 0; top: 98mm; height: 130mm; overflow: hidden;
+                 border-radius: 2mm 0 0 2mm; border: 0.3mm solid #2a313c; border-right: 0; }
+  .cover .hero img { width: 150%; display: block; }
+  .cover .meta { position: absolute; left: 18mm; right: 18mm; bottom: 14mm; display: grid;
+                 grid-template-columns: 1.3fr 1fr 1fr; gap: 6mm; font-size: 8.8pt; color: #aab1bd; }
+  .cover .meta b { display: block; color: #fff; font-weight: 600; font-size: 9.5pt; margin-bottom: 0.8mm; }
+
+  /* stats */
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border-top: 0.5mm solid var(--ink);
+           border-bottom: 0.25mm solid var(--rule); margin: 2mm 0 7mm; }
+  .stats > div { padding: 4mm 4mm 4mm 0; }
+  .stats > div + div { padding-left: 4mm; border-left: 0.25mm solid var(--rule); }
+  .stats .big { font-family: Bahnschrift, sans-serif; font-size: 30pt; line-height: 1; font-weight: 600; color: var(--sig); }
+  .stats .lbl { font-size: 9pt; color: var(--ink2); margin-top: 1.5mm; }
+
+  /* flow */
+  .flow { width: 100%; height: auto; display: block; margin: 1mm 0 5mm; }
+  .steps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3.5mm 8mm; }
+  .step { display: grid; grid-template-columns: 7mm 1fr; gap: 2.5mm; }
+  .step .n { font-family: Bahnschrift, sans-serif; font-weight: 600; font-size: 14pt; color: var(--sig); line-height: 1.1; }
+  .step h3 { font-family: "Segoe UI", sans-serif; font-size: 10pt; }
+  .step p { font-size: 9pt; color: var(--ink2); margin: 0; }
+
+  /* timeline */
+  .tl { position: relative; margin-top: 2mm; }
+  .tl .ph { display: grid; grid-template-columns: 30mm 1fr; gap: 5mm; padding: 3.2mm 0; border-top: 0.25mm solid var(--rule); }
+  .tl .ph:first-child { border-top: 0.5mm solid var(--ink); }
+  .tl .when { font-family: Bahnschrift, sans-serif; font-weight: 600; font-size: 10pt; }
+  .tl .when span { display: block; font-weight: 400; font-size: 8pt; color: var(--mute); }
+  .tl h3 { font-family: "Segoe UI", sans-serif; font-size: 10pt; margin-bottom: 0.8mm; }
+  .tl p { font-size: 9pt; color: var(--ink2); margin: 0; }
+
+  .phone { width: 52mm; border-radius: 4mm; border: 0.6mm solid #20252d; display: block; }
+  .crop { overflow: hidden; border-radius: 1.5mm; border: 0.3mm solid #c9ccd2; }
+  .crop img { display: block; }
+</style>
+</head>
+<body>
+
+<!-- 1 COVER -->
+<section class="page cover">
+  <div class="top">
+    <div class="kicker">IIT Madras Road Safety Hackathon 2027 · Theme 3 · Proof of concept</div>
+    <h1>CrashGuard</h1>
+    <div class="sub">When a rider can't call for help, the vehicle calls for them: with the location, how bad the crash was, and the right ambulance already on its way.</div>
+  </div>
+  <div class="hero"><img src="img/admin.png" alt="CrashGuard control room during a simulated severe crash in Chennai"></div>
+  <div class="meta">
+    <div><b>Team</b>Amrit · Duwarakesh · Bathrinath · Jashwanth</div>
+    <div><b>Code</b>github.com/AmritVenkat/<br>Road_watch_2027</div>
+    <div><b>Status, 20 Dec 2026</b>Software end to end; breadboard unit on the bench</div>
+  </div>
+</section>
+
+<!-- 2 PROBLEM -->
+<section class="page">
+  <div class="kicker">01 · The problem</div>
+  <h2>The most dangerous minutes are the ones before anyone knows</h2>
+  <p class="lede">Most crash systems start working when someone calls 108. For a rider who falls alone at night, on a district road, that call may come late or not at all.</p>
+
+  <div class="stats">
+    <div><div class="big num">1.73 lakh</div><div class="lbl">people died on Indian roads in 2023 (1,72,890)</div></div>
+    <div><div class="big num">44.8 %</div><div class="lbl">of them were riding two-wheelers</div></div>
+    <div><div class="big num">68.5 %</div><div class="lbl">of deaths were on rural roads, where witnesses are fewest</div></div>
+  </div>
+
+  <div class="cols">
+    <div>
+      <h3>Three gaps we set out to close</h3>
+      <p><b>Nobody saw it.</b> A solo bike fall at 2 a.m., a truck that rolls into a ditch, a car off a highway at night. Help starts only when a passer-by notices and makes a call.</p>
+      <p><b>Nobody knows how bad it is.</b> Even when a call is made, the dispatcher gets a place, not a severity. They are guessing between a basic ambulance and an advanced life support (ALS) crew, and between the nearest clinic and a trauma centre.</p>
+      <p><b>The fix costs too much.</b> Automatic crash calling (eCall in Europe) comes built into new, expensive cars. The people dying most often in India ride ₹70,000 commuter bikes.</p>
+    </div>
+    <div>
+      <h3>Who we built it for</h3>
+      <table>
+        <tr><th>Person</th><th>What they need</th></tr>
+        <tr><td>Two-wheeler rider</td><td>Help that comes even if they are unconscious, at a price that makes sense for a bike</td></tr>
+        <tr><td>Truck and fleet driver</td><td>Rollover and crash alerts on long highway runs, linked to the operator</td></tr>
+        <tr><td>108 / EMS dispatcher</td><td>Location, severity and the suggested ambulance and hospital in one screen</td></tr>
+        <tr><td>Family</td><td>To hear quickly, and to know which ambulance and hospital, without calling around</td></tr>
+      </table>
+      <div class="note" style="margin-top:5mm">We do not claim CrashGuard saves a fixed number of lives. European eCall studies estimated a 2–10 % cut in deaths, but real-world results since have been mixed. What we can show and measure is <b>faster, better-matched response</b>.</div>
+    </div>
+  </div>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Figures: MoRTH, Road Accidents in India 2023</span><span>2</span></div>
+</section>
+
+<!-- 3 HOW IT WORKS -->
+<section class="page">
+  <div class="kicker">02 · The idea</div>
+  <h2>One box on the chassis, one decision, three people informed</h2>
+  <p class="lede">The rider never has to touch an app. The box watches motion all the time, and only speaks up when the motion looks like a crash and the rider doesn't say otherwise.</p>
+
+  <svg class="flow" viewBox="0 0 700 250" font-family="Segoe UI, sans-serif">
+    <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#15181d"/></marker></defs>
+    <!-- row -->
+    <g font-size="11">
+      <rect x="0" y="20" width="110" height="62" rx="6" fill="#15181d"/>
+      <text x="55" y="45" fill="#fff" text-anchor="middle" font-weight="600">Impact or fall</text>
+      <text x="55" y="63" fill="#aab1bd" text-anchor="middle" font-size="9.5">IMU at 200 Hz</text>
+
+      <rect x="140" y="20" width="120" height="62" rx="6" fill="#fff" stroke="#15181d"/>
+      <text x="200" y="45" text-anchor="middle" font-weight="600">Is it a crash?</text>
+      <text x="200" y="63" fill="#6b7280" text-anchor="middle" font-size="9.5">rules + ML model</text>
+
+      <rect x="290" y="20" width="120" height="62" rx="6" fill="#fff" stroke="#15181d"/>
+      <text x="350" y="45" text-anchor="middle" font-weight="600">How bad?</text>
+      <text x="350" y="63" fill="#6b7280" text-anchor="middle" font-size="9.5">ΔV, peak g, rollover</text>
+
+      <rect x="440" y="20" width="120" height="62" rx="6" fill="#fff1e8" stroke="#d9480f"/>
+      <text x="500" y="45" text-anchor="middle" font-weight="600" fill="#d9480f">15 s to cancel</text>
+      <text x="500" y="63" fill="#8a3a12" text-anchor="middle" font-size="9.5">buzzer + LED</text>
+
+      <rect x="590" y="20" width="110" height="62" rx="6" fill="#15181d"/>
+      <text x="645" y="45" fill="#fff" text-anchor="middle" font-weight="600">Alert sent</text>
+      <text x="645" y="63" fill="#aab1bd" text-anchor="middle" font-size="9.5">4G, or SMS fallback</text>
+    </g>
+    <g stroke="#15181d" stroke-width="1.4" fill="none" marker-end="url(#ah)">
+      <path d="M110 51 H137"/><path d="M260 51 H287"/><path d="M410 51 H437"/><path d="M560 51 H587"/>
+      <path d="M500 82 V118"/>
+      <path d="M645 82 V180 H602"/><path d="M645 180 V220 H602"/>
+    </g>
+    <g font-size="10.5">
+      <rect x="425" y="122" width="150" height="34" rx="5" fill="#eceef2"/>
+      <text x="500" y="143" text-anchor="middle" fill="#3b4250">Rider cancels: nothing sent</text>
+    </g>
+    <g font-size="10.5">
+      <rect x="330" y="164" width="268" height="32" rx="5" fill="#fff" stroke="#15181d"/>
+      <text x="342" y="184" font-weight="600">Control room</text><text x="426" y="184" fill="#6b7280">fastest ambulance + hospital</text>
+      <rect x="330" y="204" width="268" height="32" rx="5" fill="#fff" stroke="#15181d"/>
+      <text x="342" y="224" font-weight="600">Family</text><text x="390" y="224" fill="#6b7280">phone alert + live tracking page</text>
+    </g>
+    <text x="0" y="135" font-size="10" fill="#6b7280">Same event id on 4G and SMS,</text>
+    <text x="0" y="150" font-size="10" fill="#6b7280">so a retry never sends a second ambulance.</text>
+    <text x="0" y="190" font-size="10" fill="#6b7280">The dispatcher can change the ambulance</text>
+    <text x="0" y="205" font-size="10" fill="#6b7280">or hospital, or close a false alarm.</text>
+  </svg>
+
+  <div class="steps">
+    <div class="step"><div class="n">1</div><div><h3>Sense</h3><p>A motion sensor (±16 g plus gyroscope) is read 200 times a second. The full unit adds a ±200 g sensor so hard impacts aren't clipped, and GPS for speed and location.</p></div></div>
+    <div class="step"><div class="n">2</div><div><h3>Decide</h3><p>Each vehicle type has its own rules. A bike must fall over and then lie still for 3 s; a car needs 4 g; a truck 3 g or a 40° roll. A machine-learning model then rejects potholes, speed breakers and dropped devices.</p></div></div>
+    <div class="step"><div class="n">3</div><div><h3>Grade</h3><p>Severity (GREEN, YELLOW, RED) comes from the speed change in the impact (ΔV), peak g, direction, number of impacts and rollover. The raw numbers travel with the grade, so a dispatcher can judge for themselves.</p></div></div>
+    <div class="step"><div class="n">4</div><div><h3>Give a way out</h3><p>Buzzer and light for 15 s. One press of CANCEL and nothing leaves the box. Holding SOS for 2 s raises an alert without a crash.</p></div></div>
+    <div class="step"><div class="n">5</div><div><h3>Alert</h3><p>A compact message modelled on eCall's minimum data set goes over 4G. With no data, the same alert fits in one 160-character SMS with a checksum.</p></div></div>
+    <div class="step"><div class="n">6</div><div><h3>Respond</h3><p>The control room picks the fastest suitable ambulance by road and a hospital with the right capability and a free bed. The family's phone gets an alert at the same moment.</p></div></div>
+  </div>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>How it works</span><span>3</span></div>
+</section>
+
+<!-- 4 WHAT WE BUILT: CONTROL ROOM -->
+<section class="page">
+  <div class="kicker">03 · What we built · Control room</div>
+  <h2>The dispatcher sees the crash, the grade and the plan in one screen</h2>
+  <p class="lede">This is a real run, not a mock-up: a simulated severe crash in Chennai, ten seconds after the cancel window expired.</p>
+
+  <img class="shot" src="img/admin.png" alt="Control room with incident INC-00269 selected">
+  <div class="cap">Control room at <span class="num">/admin</span>. Left: every incident, colour-coded by severity. Centre: live map with the ambulance's route. Right: the selected crash.</div>
+
+  <div class="cols" style="margin-top:6mm">
+    <div>
+      <h3>What the dispatcher gets</h3>
+      <ul class="plain">
+        <li>Severity <b>Severe, 63 / 100</b>, front impact, with the raw numbers: ΔV 36.7 km/h, peak 16.6 g.</li>
+        <li>The ambulance already chosen: <b>CHE-A01, an ALS unit</b>, 6 minutes away by road. Severe crashes get an advanced life support crew first.</li>
+        <li>A detection chain that times every step, from impact (0 ms) to the alert leaving the vehicle (10.2 s).</li>
+        <li>The emergency contact, a one-click voice room and a private tracking link for the family.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>What stays in human hands</h3>
+      <p>Software picks; a person decides. The <b>Dispatcher actions</b> card can swap the ambulance or hospital, or mark the alert a false alarm. The ambulance then returns to base and the family gets one "cancelled" message.</p>
+      <p>We are careful about what the screen claims. Hospitals pulled from OpenStreetMap read <b>TRAUMA: UNVERIFIED</b> until someone confirms them by hand. If GPS is stale, the alert says <b>GPS_FIX=false</b> rather than showing an old pin as if it were current.</p>
+    </div>
+  </div>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Screenshot from the running system, 20 Dec 2026</span><span>4</span></div>
+</section>
+
+<!-- 5 WHAT WE BUILT: VEHICLE + FAMILY -->
+<section class="page">
+  <div class="kicker">03 · What we built · Vehicle and family</div>
+  <h2>Two more screens: one in the vehicle, one on the family's phone</h2>
+
+  <div style="display:grid; grid-template-columns: 1fr 52mm; gap: 8mm; align-items:start">
+    <div>
+      <img class="shot" src="img/twin-unit.png" alt="In-vehicle screen showing Help is on the way">
+      <div class="cap">Vehicle screen at <span class="num">/unit</span>: after the alert, the occupant sees the ambulance, its ETA and the hospital. Live sensor readings sit below.</div>
+      <h3 style="margin-top:6mm">In the vehicle</h3>
+      <p>The screen has three states and nothing else to learn: <b>All OK</b>, <b>Crash detected</b> with a countdown and a large CANCEL button, and <b>Help is on the way</b>. On a bike, where there is no screen, the same states are the buzzer, the LED and two buttons.</p>
+      <h3>For the family</h3>
+      <p>The person named as the emergency contact gets an urgent push notification through the free ntfy app, with a map link and a tracking link. The tracking page shows progress from "control room alerted" to "handed over at hospital", the ambulance's ETA and a call button.</p>
+      <p>It deliberately shows <b>no medical details and no controls</b>. Each link carries a secret token, and without it the page does not exist. Alerts are sent once per crash, even if the same alert arrives twice over 4G and SMS, and sending runs in the background so a slow network can never delay the ambulance.</p>
+    </div>
+    <div>
+      <img class="phone" src="img/track.png" alt="Family tracking page on a phone">
+      <div class="cap">Family tracking page, opened from the phone alert for the same crash.</div>
+    </div>
+  </div>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Screenshots from the running system</span><span>5</span></div>
+</section>
+
+<!-- 6 HARDWARE + SOFTWARE STACK -->
+<section class="page">
+  <div class="kicker">03 · What we built · Hardware and code</div>
+  <h2>A ₹6,400 unit on paper, a breadboard unit on the bench</h2>
+  <p class="lede">We built the cheap version first so we could test the firmware, wiring and alert path now, without waiting for every module.</p>
+
+  <div class="cols">
+    <div>
+      <img class="shot" src="img/starter_wiring.png" alt="Breadboard wiring of ESP32, MPU6050, buzzer, LED and buttons">
+      <div class="cap">Breadboard starter unit: ESP32, MPU6050 motion sensor, buzzer, LED, CANCEL and SOS buttons. Flipping it sets off the buzzer and countdown.</div>
+    </div>
+    <div>
+      <table>
+        <tr><th>Part</th><th>Starter</th><th>Full unit</th></tr>
+        <tr><td>ESP32 controller</td><td>yes</td><td>yes</td></tr>
+        <tr><td>MPU6050, ±16 g + gyro</td><td>yes</td><td>yes</td></tr>
+        <tr><td>ADXL375, ±200 g</td><td>no</td><td>yes</td></tr>
+        <tr><td>NEO-6M GPS</td><td>no</td><td>yes</td></tr>
+        <tr><td>4G modem with SMS</td><td>Wi-Fi instead</td><td>yes</td></tr>
+        <tr><td>Backup cell, power path</td><td>USB power bank</td><td>yes</td></tr>
+        <tr><td><b>Parts cost</b></td><td>—</td><td class="num"><b>≈ ₹6,400</b></td></tr>
+      </table>
+      <p class="cap">Single-unit retail estimates, not quotes. A cost-down version without the 200 g sensor is about ₹4,100.</p>
+    </div>
+  </div>
+
+  <h3 style="margin-top:6mm">Inside the code</h3>
+  <table>
+    <tr><th style="width:30%">Piece</th><th>What it does</th><th style="width:16%">Where</th></tr>
+    <tr><td>Firmware detector</td><td>Filters, auto-zero, impact window, severity and the state machine, in C++ for the ESP32</td><td class="num">firmware/src</td></tr>
+    <tr><td>Python reference</td><td>The same logic in Python. Both versions run 19 shared test scenarios and must produce identical events and byte-identical SMS text</td><td class="num">sim/crashsense</td></tr>
+    <tr><td>ML models</td><td>Random forest (10 classes) separates crashes from look-alikes; a gradient-boosting model scores severity. A small version is exported as a C header for the ESP32</td><td class="num">sim/ml</td></tr>
+    <tr><td>Control room</td><td>FastAPI server: merges 4G and SMS copies, chooses ambulance and hospital, sends family alerts, serves every screen</td><td class="num">dashboard</td></tr>
+    <tr><td>Digital twin</td><td>5 cities, 40 vehicles, 100 ambulances, 25 hospitals, so the whole chain can be exercised before units are on roads</td><td class="num">sim/twin</td></tr>
+    <tr><td>Road-data recorder</td><td>A team tool: a passenger's phone records potholes and speed breakers on real roads to measure real false alarms</td><td class="num">/record</td></tr>
+    <tr><td>Tests</td><td>137 automated tests, all passing on 20 Dec 2026</td><td class="num">tests</td></tr>
+  </table>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Parts: hardware/BOM.md · build: hardware/STARTER_BUILD.md</span><span>6</span></div>
+</section>
+
+<!-- 7 EVIDENCE -->
+<section class="page">
+  <div class="kicker">04 · Evidence</div>
+  <h2>What we have shown, and how much weight it can bear</h2>
+  <p class="lede">We label every result as real or simulated. A judge should be able to see exactly which claims rest on which data.</p>
+
+  <table>
+    <tr><th style="width:34%">Test</th><th style="width:13%">Data</th><th>Result</th></tr>
+    <tr><td>Motorcycle falls from a public dataset (Boubezoul et al. 2019)</td><td><span class="tag t-real">REAL</span></td><td><b>4 of 4 falls</b> raised an alert; <b>0 of 7</b> near-miss manoeuvres did. Only 11 runs, and our fixes were tuned on them, so this shows the logic works on real sensor data, not an accuracy figure.</td></tr>
+    <tr><td>Crash grid: 3 vehicle types × 10–60 km/h × 4 directions</td><td><span class="tag t-sim">SIMULATED</span></td><td><b>320 of 320</b> crashes detected; severity class right in 280.</td></tr>
+    <tr><td>ML model against a fixed 4 g threshold, on non-crash events</td><td><span class="tag t-sim">SIMULATED</span></td><td>False alarms <b>21.9 % → 0 %</b>. The threshold fires on 61 % of potholes and 98 % of dropped devices; the model on none.</td></tr>
+    <tr><td>Firmware C++ against the Python reference</td><td><span class="tag t-sim">SIMULATED</span></td><td><b>19 of 19</b> scenarios identical, down to the SMS bytes.</td></tr>
+    <tr><td>Breadboard unit, flip and hard stop on the bench</td><td><span class="tag t-real">REAL</span></td><td>Flip triggers buzzer and countdown (shown in our demo video). A desk test proves wiring and firmware, not crash detection on a vehicle.</td></tr>
+    <tr><td>Automated test suite</td><td><span class="tag t-real">CODE</span></td><td><b>137 passed</b>, including dispatch choice, duplicate merging, family alerts and false-alarm handling.</td></tr>
+  </table>
+
+  <div style="margin-top:6mm" class="crop"><img src="img/metrics.png" style="width:100%; margin-bottom:-14%" alt="Model metrics tab"></div>
+  <div class="cap">Model metrics tab in the control room. The banner at the top is part of the product: it tells the dispatcher these numbers come from synthetic data.</div>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Full method and history: docs/RESULTS.md</span><span>7</span></div>
+</section>
+
+<!-- 8 WEAKNESSES -->
+<section class="page">
+  <div class="kicker">05 · Known weaknesses</div>
+  <h2>Six things that could sink this, and what we are doing about each</h2>
+  <p class="lede">We would rather name these ourselves than have them found for us.</p>
+
+  <table>
+    <tr><th style="width:24%">Weakness</th><th style="width:14%">Status</th><th>Our answer</th></tr>
+    <tr><td><b>No real crash data</b></td><td><span class="tag t-part">TOOL BUILT</span></td><td>The ML has only seen simulated crashes. Our phone recorder lets a passenger tag real potholes, speed breakers and hard braking on Indian roads, and a script reports the real false-alarm rate with error bars. Target: 100+ recordings per event type before we quote a number. We never stage crashes.</td></tr>
+    <tr><td><b>Power cut in the crash</b></td><td><span class="tag t-part">DESIGNED</span></td><td>A protected 18650 cell and a power-path board keep the ESP32 running when the 12 V line is cut, and the alert carries a power_cut flag. Next: 20 pull tests and a supercapacitor buffer.</td></tr>
+    <tr><td><b>Same physics for every vehicle</b></td><td><span class="tag t-done">IN CODE</span></td><td>Bike 3.5 g with fall-then-still, car 4.0 g, truck 3.0 g with a 40° roll. These are starting points to be tuned with recorder data per vehicle type.</td></tr>
+    <tr><td><b>Naive dispatch</b></td><td><span class="tag t-done">FIXED</span></td><td>Fastest by road using OSRM (straight-line fallback offline), ALS first for severe, two-wheeler and rollover crashes, trauma capability and free beds in the hospital choice, dispatcher override.</td></tr>
+    <tr><td><b>No physical proof</b></td><td><span class="tag t-part">BENCH</span></td><td>The breadboard unit runs the real firmware. A one-day bench plan covers drop, tilt, cancel and pendulum tests, all filmed.</td></tr>
+    <tr><td><b>Too costly for bikes</b></td><td><span class="tag t-next">PLAN</span></td><td>A ₹860 Lite unit (next page) that borrows GPS and data from the rider's phone, paid for by insurers or fleets rather than the rider.</td></tr>
+  </table>
+
+  <div class="note" style="margin-top:6mm">One thing code cannot fix: live hospital bed availability. Today the bed counts are simulated. A real deployment needs a feed from hospitals or the state 108 service, which is a partnership, not a feature.</div>
+  <h3 style="margin-top:7mm">Where that leaves us</h3>
+  <div class="cols" style="margin-top:2mm">
+    <div>
+      <h3 style="font-family:'Segoe UI',sans-serif;font-size:10pt">We have shown</h3>
+      <ul class="plain">
+        <li>A working chain from detection to dispatch to family alert, running end to end.</li>
+        <li>Crash logic that agrees byte for byte between the ESP32 firmware and its Python reference.</li>
+        <li>On real motorcycle fall data, all four falls caught and no near-misses flagged.</li>
+        <li>In simulation, an ML filter that removes the false alarms a fixed threshold raises.</li>
+        <li>A breadboard unit that runs the real firmware and reacts to a flip.</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="font-family:'Segoe UI',sans-serif;font-size:10pt">We have not yet shown</h3>
+      <ul class="plain">
+        <li>Accuracy on real Indian roads. That is the recorder's job, starting now.</li>
+        <li>That the full unit survives a real crash. That needs the bench and power-cut tests.</li>
+        <li>Faster response in the field. Only the pilot can measure that.</li>
+        <li>That the ₹860 Lite unit works. Its app isn't built.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Details and test plans: docs/BOTTLENECKS.md</span><span>8</span></div>
+</section>
+
+<!-- 9 ROADMAP -->
+<section class="page">
+  <div class="kicker">06 · What we will build next</div>
+  <h2>From a bench unit to five vehicles on NH48</h2>
+  <p class="lede">Each step produces evidence the next one needs. We don't move to the pilot until the bench numbers are in.</p>
+
+  <div class="tl">
+    <div class="ph"><div class="when">Weeks 1–3<span>now</span></div><div><h3>Real road data</h3><p>Record 100+ phone samples per event type on Chennai roads and highways, as passengers only. Publish the real false-alarm rate per event, ML against the fixed threshold. Retrain the model with real non-crash data.</p></div></div>
+    <div class="ph"><div class="when">Weeks 2–4</div><div><h3>Bench and drop tests</h3><p>On the breadboard unit: drop, tilt, cancel and pendulum tests. Call the exported ML model from the firmware and measure its time on the ESP32. Save the pre-crash window to flash so a power loss doesn't erase it.</p></div></div>
+    <div class="ph"><div class="when">Weeks 4–6</div><div><h3>Full unit</h3><p>Add GPS, the ±200 g sensor, the 4G modem with SMS and the backup cell. Run 20 power-cut pulls. Move from breadboard to a soldered board in a sealed case.</p></div></div>
+    <div class="ph"><div class="when">Weeks 7–10</div><div><h3>Pilot: 5 units, 4 weeks</h3><p>2 fleet trucks and 3 two-wheelers on the NH48 corridor with a fleet partner, family alerts on. Measured: time from crash to dispatcher, false alarms per 1,000 vehicle-hours, cancel rate, and severity against the hospital's own record.</p></div></div>
+    <div class="ph"><div class="when">After the pilot</div><div><h3>Lite unit and partners</h3><p>Build the phone companion app for the ₹860 Lite unit and test it with delivery riders. Approach one insurer and one delivery fleet about paying for it. Offer the detector to AIS-140 tracker makers as an add-on.</p></div></div>
+  </div>
+
+  <h3 style="margin-top:7mm">Cost, and who pays</h3>
+  <div class="cols3">
+    <div><div class="num" style="font-size:20pt;font-weight:600">₹6,400</div><p style="font-size:9pt;color:var(--ink2)">Full unit for cars, trucks and fleets: own GPS, 4G, high-g sensor and backup cell. SIM data adds about ₹50–150 a month.</p></div>
+    <div><div class="num" style="font-size:20pt;font-weight:600">₹4,100</div><p style="font-size:9pt;color:var(--ink2)">Cost-down version without the 200 g sensor, for cars and fleets where peak g above 16 is less critical.</p></div>
+    <div><div class="num" style="font-size:20pt;font-weight:600;color:var(--sig)">₹860</div><p style="font-size:9pt;color:var(--ink2)">Planned Lite unit for commuter bikes. Uses the rider's phone over Bluetooth; needs a companion app we haven't built yet.</p></div>
+  </div>
+  <p style="font-size:9pt;color:var(--ink2);margin-top:1mm">Commercial vehicles in India must already carry AIS-140 trackers with an emergency button, so fleets are our first market. Insurers could fund units for riders in return for lower claims costs. All prices are single-unit retail estimates.</p>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Roadmap</span><span>9</span></div>
+</section>
+
+<!-- 10 CLOSE -->
+<section class="page">
+  <div class="kicker">07 · In short</div>
+  <h2>Closing the gap between the crash and the first call</h2>
+
+  <p class="pull" style="margin-top:6mm">The gap we are closing is the one between the crash and the first call for help. CrashGuard closes it with a location, a severity and the right ambulance already moving, and it keeps a person in charge of every decision.</p>
+
+  <h3 style="margin-top:6mm">Try it</h3>
+  <table>
+    <tr><th style="width:30%">What</th><th>Where</th></tr>
+    <tr><td>Code, tests, docs</td><td class="num">github.com/AmritVenkat/Road_watch_2027</td></tr>
+    <tr><td>Run the control room</td><td class="num">PYTHONPATH=. python -m uvicorn dashboard.app:app --port 8000, then open /admin</td></tr>
+    <tr><td>Results and method</td><td class="num">docs/RESULTS.md</td></tr>
+    <tr><td>Weaknesses and test plans</td><td class="num">docs/BOTTLENECKS.md</td></tr>
+  </table>
+
+  <h3 style="margin-top:7mm">Sources</h3>
+  <ul class="plain" style="font-size:8.5pt;color:var(--ink2)">
+    <li>Ministry of Road Transport and Highways, <i>Road Accidents in India 2023</i>: deaths, two-wheeler and rural shares.</li>
+    <li>Boubezoul et al., "Dataset on powered two wheelers fall and critical events detection", <i>Data in Brief</i> 25 (2019) 103828.</li>
+    <li>Sihvola et al. 2009, eCall in Finland, <i>European Transport Research Review</i>; Traficom 2026 eCall effects study; RAC Foundation 2025 eCall review.</li>
+  </ul>
+  <div class="foot"><span>CrashGuard · proof of concept</span><span>Amrit · Duwarakesh · Bathrinath · Jashwanth</span><span>10</span></div>
+</section>
+
+</body>
+</html>
