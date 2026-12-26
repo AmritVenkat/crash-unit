@@ -30,7 +30,7 @@
 
 How the dashboard uses these columns (see `dashboard/rules.py`):
 
-- **RED:** route to the nearest `trauma_hint=likely` hospital, labelled "trauma capability unverified".
+- **RED:** route to the fastest `LEVEL_1` hospital by road. If none is within 60 min, use the nearest `trauma_hint=likely` hospital, labelled "trauma capability unverified".
 - **YELLOW:** route to the nearest `emergency=yes` hospital. If none is within 30 km, route to the nearest hospital, labelled "emergency status unknown".
 
 Before any pilot, replace both columns with a verified list from the state health department or the 108 EMS operator.
@@ -58,3 +58,12 @@ Saveetha Medical College has no coordinates on Wikipedia, so it was not checked.
   - `https://ars.els-cdn.com/content/image/1-s2.0-S2352340919301799-mmc3.zip` (4 fall runs + ReadMe)
 - **Where it goes:** unzip both into `data/datasets/boubezoul/`. The folder is git-ignored, so the data is not redistributed here.
 - **How it is used:** `sim/datasets/boubezoul.py`. Results and caveats are in `docs/RESULTS.md`.
+
+## trauma_levels_demo.csv: DEMO TAGS, NOT VERIFIED
+
+Six Chennai hospitals from `hospitals.csv`, matched by OSM id, with a `trauma_level` of `LEVEL_1` or `GENERAL_ER`.
+We chose the levels so the RED and YELLOW routing can be shown. They do **not** come from a register or from the
+hospitals, and every page labels them "DEMO TAG, unverified". `CS_TRAUMA_DEMO=0` turns them off.
+
+To use a level you have confirmed yourself, add a `trauma_level` column to `hospitals.csv` (`LEVEL_1`, `GENERAL_ER` or
+`UNVERIFIED`). It wins over the demo tag. `build_hospitals.py` does not write this column, so keep a copy.

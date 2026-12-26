@@ -139,6 +139,7 @@ def fake_hospitals(city: str, grid: Grid, rng) -> list[dict]:
         total = int(rng.integers(20, 70))
         out.append({"id": f"{CITIES[city]['code']}-H{k + 1}", "name": f"{name}, {city} (FAKE)", "city": city,
                     "lat": round(lat, 6), "lon": round(lon, 6), "node": (i, j),
-                    "trauma": k in (1, 3), "trauma_label": "TRAUMA: SIMULATED" if k in (1, 3) else "GENERAL (SIMULATED)", "beds_total": total, "beds_free": int(rng.integers(2, max(3, total // 4))),
+                    "trauma": k in (1, 3), "trauma_level": "LEVEL_1" if k in (1, 3) else "GENERAL_ER",
+                    "trauma_label": "TRAUMA: SIMULATED" if k in (1, 3) else "GENERAL (SIMULATED)", "beds_total": total, "beds_free": int(rng.integers(2, max(3, total // 4))),
                     "source": "SIMULATED"})
     return out

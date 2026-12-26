@@ -3,7 +3,7 @@
 ## What happens
 
 1. **Alert arrives.** A RED or YELLOW alert with a location comes in over 4G or SMS.
-2. **Nearest free ambulance is notified.** The server takes each free ambulance's current position, live or simulated, and picks the closest by straight-line distance. Only that crew's phone page (`/crew/AMB-0X`) shows the job, with sound and vibration.
+2. **Nearest free ambulance is notified.** The server takes each free ambulance's current position, live or simulated, takes the four closest by straight line, and picks the one with the shortest road time (one OSRM request, straight-line estimate if OSRM is down). Only that crew's phone page (`/crew/AMB-0X`) shows the job, with sound and vibration.
 3. **The crew answers.** They have 60 s to press **Accept** or **Decline**.
    - On Decline, or no answer, the job goes to the next nearest free ambulance, and the log records why.
    - If every ambulance is busy, the incident waits. The first ambulance to become free gets it.
@@ -34,7 +34,7 @@ Phone browsers only share location with **https** pages (or localhost). To try i
 3. On the phone, open `https://…trycloudflare.com/crew/AMB-02`, tap **Turn on alert sound**, then **Share live location**.
 4. Post a crash near the phone: `python sim/replay.py --scenario car_red --post http://localhost:8000 --at <phone lat>,<phone lon>`. If the phone is the nearest free ambulance, it gets the job.
 
-> A tunnel makes the demo reachable from the internet, with no login. Use it only for a short test, and stop it afterwards.
+> A tunnel makes the demo reachable from the internet. Set `CS_ADMIN_TOKEN` first, or anyone with the address can use it. Use it only for a short test, and stop it afterwards.
 
 ## What is real and what is not
 
@@ -44,6 +44,7 @@ Phone browsers only share location with **https** pages (or localhost). To try i
 | Crew page: offer, accept/decline, status buttons, phone GPS, geofence arrival | real; **not yet tried on a phone in a vehicle** |
 | Ambulance movement without a phone | **SIMULATED** at 10× speed |
 | Fleet and bases | **DEMO** points at town centres, not real 108 units |
-| Choosing the nearest unit | straight-line distance. A real system should rank by road ETA (needs a self-hosted OSRM) |
-| Security | none: no login on any page. A real deployment needs authentication for the crew and admin pages |
-| Persistence | in memory; restarting the server clears everything |
+| Choosing the nearest unit | road time from the public OSRM demo server. A real system needs its own OSRM |
+| Choosing the hospital | RED: fastest Level 1 by road time, up to 60 min away. YELLOW: nearest Level 1 or general ER. The six Chennai trauma levels are **DEMO tags, not verified** |
+| Security | operator login, crew keys and signed devices exist, but are off until `CS_ADMIN_TOKEN` and `CS_DEVICE_AUTH=enforce` are set |
+| Persistence | alerts are kept in SQLite (`data/crashguard.db`) and survive a restart |

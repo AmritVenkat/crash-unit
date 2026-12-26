@@ -11,12 +11,17 @@ Rules this module enforces:
   * delivery runs on a background thread: a slow or dead network never delays dispatch;
   * nothing is sent unless the vehicle has a profile with an ntfy topic.
 
+The CrashGuard phone app gets every crash alert, not only one vehicle's: it listens to one shared random topic, the
+"alert code" shown on /phone. The code is made the first time /phone is opened; before that nothing is sent.
+Simulated crashes (virtual boards, the twin's Simulate button) are marked SIMULATED and limited to 6 a minute.
+
 Privacy: anyone who knows an ntfy.sh topic name can read it. Use a long random topic, or a self-hosted server
 with access control (CS_NTFY_SERVER, CS_NTFY_TOKEN). Tracking links carry an HMAC token so event ids alone cannot
 be used to look up a crash.
 
 Environment:
   CS_ICE_FILE        profiles file (default data/ice_profiles.json; git-ignored)
+  CS_APP_TOPIC       alert code for the phone app (default: random, kept in data/app_alerts.txt; git-ignored)
   CS_NTFY_SERVER     default https://ntfy.sh
   CS_NTFY_TOKEN      optional bearer token for a protected server
   CS_PUBLIC_URL      base URL relatives can open, e.g. https://crashguard.example.org (default http://localhost:8000)
@@ -36,6 +41,7 @@ import secrets
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Callable
 
@@ -46,6 +52,8 @@ PROFILE_FIELDS = {"name": 80, "relation": 40, "phone": 20, "ntfy_topic": 64, "bl
 _TOPIC = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PHONE = re.compile(r"^\+?[0-9 ()-]{6,20}$")
 RETRIES = 3
+CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"      # no 0/o or 1/l/i: people type this
+APP_SIM_PER_MIN = 6
 
 
 # ---------------------------------------------------------------------------------------------- links
@@ -183,6 +191,10 @@ class Notifier:
         # per-incident token). "full" is for a self-hosted server with access control (CS_NTFY_TOKEN set).
         self.detail = (detail or os.environ.get("CS_NTFY_DETAIL") or ("full" if self.token else "minimal")).lower()
         self.retry_wait_s = retry_wait_s
+        self.app_file = pathlib.Path(os.environ.get("CS_APP_ALERTS_FILE") or ROOT / "data" / "app_alerts.txt")
+        self.app_topic = os.environ.get("CS_APP_TOPIC") or (
+            self.app_file.read_text(encoding="utf-8").strip() if self.app_file.exists() else None)
+        self.sim_times: list[float] = []
         self.sent: dict[tuple[str, str], float] = {}     # (event_id, kind) -> when queued
         self.log: list[dict] = []
         self.lock = threading.Lock()
@@ -267,6 +279,59 @@ class Notifier:
         headers = {"Title": f"CANCELLED - crash alert {eid}"[:120], "Priority": "high", "Tags": "white_check_mark"}
         self._queue(eid, "cancelled", prof["ntfy_topic"], msg, headers)
         return True
+
+    # ---- the CrashGuard phone app
+    def app_code(self) -> str:
+        """The app's topic. Made on first use, then kept, so phones stay subscribed after a restart."""
+        with self.lock:
+            if not self.app_topic:
+                part = "-".join("".join(secrets.choice(CODE_CHARS) for _ in range(4)) for _ in range(3))
+                self.app_file.parent.mkdir(parents=True, exist_ok=True)
+                self.app_file.write_text(f"cg-{part}", encoding="utf-8")
+                self.app_topic = f"cg-{part}"
+            return self.app_topic
+
+    def app_alert(self, event_id: str, severity, simulated: bool) -> bool:
+        """Tell every phone running the app. The tags let the app replace the alert when it is cancelled."""
+        eid, now = str(event_id), time.time()
+        with self.lock:
+            if not self.app_topic or (eid, "app") in self.sent:
+                return False
+            if simulated:       # never limits a real unit
+                self.sim_times = [t for t in self.sim_times if now - t < 60]
+                if len(self.sim_times) >= APP_SIM_PER_MIN:
+                    return False
+                self.sim_times.append(now)
+            self.sent[(eid, "app")] = now
+        sev = SEV_TEXT.get(str(severity), str(severity or "UNKNOWN").upper())
+        url = self.links(eid)["track_url"]
+        title = f"{'SIMULATED crash' if simulated else 'Crash'}: {sev}"
+        msg = "Nobody pressed CANCEL within 15 seconds. The control room has the alert. "
+        headers = {"Title": title, "Priority": "urgent", "Tags": f"rotating_light,crash,event_{eid}"}
+        if urllib.parse.urlsplit(url).hostname in ("localhost", "127.0.0.1"):     # a phone cannot open that
+            msg += "Location and ambulance status are on the dashboard."
+        else:
+            msg += "Open for location and ambulance status."
+            headers["Click"] = url
+        self._queue(eid, "app", self.app_topic, msg, headers)
+        return True
+
+    def app_cancelled(self, event_id: str) -> bool:
+        eid = str(event_id)
+        with self.lock:
+            if (eid, "app") not in self.sent or (eid, "app_cancelled") in self.sent:
+                return False
+            self.sent[(eid, "app_cancelled")] = time.time()
+        self._queue(eid, "app_cancelled", self.app_topic, "The control room marked this alert as a false alarm.",
+                    {"Title": "Crash alert cancelled", "Priority": "high",
+                     "Tags": f"white_check_mark,cancelled,event_{eid}"})
+        return True
+
+    def app_test(self) -> dict:
+        eid = f"test-{secrets.token_hex(4)}"
+        self._queue(eid, "app_test", self.app_code(), "Crash alerts reach this phone.",
+                    {"Title": "Test alert", "Priority": "high", "Tags": f"test,event_{eid}"})
+        return {"event_id": eid}
 
     # ---- background queue
     def _queue(self, eid, kind, topic, msg, headers):

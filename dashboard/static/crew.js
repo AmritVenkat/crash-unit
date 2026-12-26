@@ -101,7 +101,7 @@
       const facts = [
         ["Location", inc.lat != null ? `${inc.lat.toFixed(5)}, ${inc.lon.toFixed(5)}` : "unknown: call dispatch"],
         ["Bring", (rec.resources || []).join(", ") || "standard"],
-        ["Hospital", h ? `${h.name} (trauma: ${h.trauma_capable})` : "dispatch will advise"],
+        ["Hospital", h ? `${h.name} (${h.trauma_label})` : "dispatch will advise"],
         ["Flags", (inc.flags || []).join(", ") || "none"],
         ["Notes", (rec.notes || []).join("; ") || "–"],
       ];

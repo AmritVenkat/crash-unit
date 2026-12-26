@@ -80,25 +80,39 @@ def straight_eta(origins, dest) -> dict:
     return {"minutes": mins, "source": "straight_line"}
 
 
+def straight_eta_from(origin, dests) -> dict:
+    return straight_eta(dests, origin)      # a straight line has the same length both ways
+
+
+def eta_minutes_from(origin, dests, fetch=_http_get_json) -> dict:
+    """Road driving time from origin to each destination (crash to hospitals), in ONE OSRM table request."""
+    return _table([origin], dests, fetch, lambda: straight_eta_from(origin, dests))
+
+
 def eta_minutes(origins, dest, fetch=_http_get_json) -> dict:
     """Road driving time from each origin to dest, in ONE OSRM table request; straight-line fallback on any error."""
-    if not origins:
+    return _table(origins, [dest], fetch, lambda: straight_eta(origins, dest))
+
+
+def _table(origins, dests, fetch, fallback) -> dict:
+    if not origins or not dests:
         return {"minutes": [], "source": "none"}
     if fetch is _http_get_json and not _osrm_up():
-        return straight_eta(origins, dest)
+        return fallback()
     try:
-        pts = list(origins) + [dest]
+        pts = list(origins) + list(dests)
         coords = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in pts)
         src = ";".join(str(i) for i in range(len(origins)))
-        data = fetch(f"{OSRM_TABLE_URL}{coords}?sources={src}&destinations={len(origins)}&annotations=duration",
+        dst = ";".join(str(len(origins) + i) for i in range(len(dests)))
+        data = fetch(f"{OSRM_TABLE_URL}{coords}?sources={src}&destinations={dst}&annotations=duration",
                      TIMEOUT_S)
         if data.get("code") != "Ok":
             raise ValueError(data.get("code"))
-        mins = [None if row[0] is None else round(row[0] / 60.0, 1) for row in data["durations"]]
+        mins = [None if s is None else round(s / 60.0, 1) for row in data["durations"] for s in row]
         if all(m is None for m in mins):
             raise ValueError("no route")
         return {"minutes": mins, "source": "osrm"}
     except Exception:  # noqa: BLE001 - never block the dispatcher
         if fetch is _http_get_json:
             _osrm_failed()
-        return straight_eta(origins, dest)
+        return fallback()

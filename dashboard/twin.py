@@ -50,6 +50,7 @@ class Twin:
         self.world = world
         self.notifier = notifier
         self.clients: dict[WebSocket, dict] = {}
+        self.requested: set[str] = set()     # crashes a person started: only these ring phones with the app
         world.on(self._fanout)
         if notifier is not None:
             world.on(self._family)
@@ -69,8 +70,11 @@ class Twin:
                                  "severity": inc["severity_class"], "lat": inc["location"]["lat"],
                                  "lon": inc["location"]["lon"], "gps_fix": inc.get("gps_fix"),
                                  "vehicle_label": f"{inc['unit_id']} in {inc['city']}"})
+            if inc["id"] in self.requested:
+                self.notifier.app_alert(inc["id"], inc["severity_class"], simulated=True)
         else:
             self.notifier.cancelled(inc["id"], inc["unit_id"])
+            self.notifier.app_cancelled(inc["id"])
 
     def _fanout(self, ev: dict):
         full_id = ev.get("id") if ev.get("type") == "unit_status" and "full" in ev else None
@@ -166,6 +170,7 @@ def attach(app: FastAPI, world: World | None = None, notifier=None) -> Twin:
         inc = w.simulate_crash(city, unit_id, kind)
         if inc is None:
             raise HTTPException(409, "no free vehicle for that request")
+        twin.requested.add(inc["id"])
         return w.inc_public(inc)
 
     @app.get("/api/metrics")

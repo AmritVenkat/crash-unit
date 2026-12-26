@@ -67,8 +67,7 @@
     const r = inc.route;
     let dest = rec.advisory_only ? "Advisory only. No hospital suggested." : "No hospital suggested.";
     if (h) {
-      dest = `<strong>${h.name}</strong><small>${h.straight_km} km straight line · emergency: ${h.emergency} · trauma: ${h.trauma_capable}`
-        + (h.trauma_hint ? ` (name hint: ${h.trauma_hint})` : "") + `</small>`;
+      dest = `<strong>${h.name}</strong><small>${h.straight_km} km straight line · emergency: ${h.emergency} · ${h.trauma_label}</small>`;
     }
     if (r) {
       dest += `<small>${r.base.name} to crash${h ? " to hospital" : ""}: ${num(r.distance_km, 1)} km`

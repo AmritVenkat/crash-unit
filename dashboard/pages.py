@@ -120,15 +120,18 @@ def attach(app: FastAPI, world, public_url: str) -> None:
     # ------------------------------------------------------------------ QR sticker
     @app.get("/qr/{dev}.svg")
     async def qr_svg(dev: str):
-        import segno
-        buf = io.BytesIO()
-        segno.make(f"{public_url}/b/{dev}", error="q").save(buf, kind="svg", scale=8, border=2, dark="#111",
-                                                            xmldecl=False, svgns=True)
-        return Response(buf.getvalue(), media_type="image/svg+xml")
+        return qr_response(f"{public_url}/b/{dev}")
 
     @app.get("/qr/{dev}")
     async def qr_page(dev: str):
         return FileResponse(STATIC / "pages" / "sticker.html")
+
+
+def qr_response(text: str) -> Response:
+    import segno
+    buf = io.BytesIO()
+    segno.make(text, error="q").save(buf, kind="svg", scale=8, border=2, dark="#111", xmldecl=False, svgns=True)
+    return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
 
 def bystander_event_id(dev: str, now: float) -> str:

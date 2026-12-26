@@ -26,3 +26,8 @@ data/real/
 data/vboard/
 data/device_keys.json
 data/crashguard.db*
+
+# alert code of the phone app: anyone who knows it can read the alerts
+data/app_alerts.txt
+# holdout recordings stay with the team that made them
+data/holdout/

@@ -32,6 +32,7 @@ import pathlib
 import sys
 import time
 from typing import Callable
+from urllib.parse import urlencode
 
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -51,11 +52,12 @@ from .recordings import RecordingStore  # noqa: E402
 from .store import IncidentStore  # noqa: E402
 from . import twin as twin_mod  # noqa: E402
 from . import vboard as vboard_mod  # noqa: E402
-from .hospitals import haversine_km, load_hospitals  # noqa: E402
+from .hospitals import apply_demo_levels, haversine_km, load_hospitals  # noqa: E402
 from .rules import recommend  # noqa: E402
 
 STATIC = pathlib.Path(__file__).resolve().parent / "static"
 DEFAULT_CSV = ROOT / "data" / "hospitals.csv"
+DEMO_LEVELS_CSV = ROOT / "data" / "trauma_levels_demo.csv"
 
 STATUSES = ["new", "acknowledged", "dispatched", "on_scene", "transporting", "at_hospital", "closed", "false_alarm"]
 DONE = ("closed", "false_alarm")
@@ -86,11 +88,14 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                eta: Callable | None = None, recordings: RecordingStore | None = None,
                policy: security.Policy | None = None, store: IncidentStore | None = None) -> FastAPI:
     hospitals = load_hospitals(hospitals_csv)
+    if hospitals_csv == DEFAULT_CSV and os.environ.get("CS_TRAUMA_DEMO") != "0":
+        hospitals = apply_demo_levels(hospitals, DEMO_LEVELS_CSV)
     policy = policy if policy is not None else security.Policy()
     notifier = notifier if notifier is not None else notify_mod.Notifier()
     recordings = recordings if recordings is not None else RecordingStore()
     if eta is None:  # road ETA only with the real router; tests and offline runs pass their own router
         eta = routing.eta_minutes if router is routing.route else routing.straight_eta
+    hospital_eta = routing.eta_minutes_from if router is routing.route else routing.straight_eta_from
     incidents: dict[str, dict] = {}
     if store is None:
         store = IncidentStore(":memory:" if "pytest" in sys.modules and not os.environ.get("CS_DB") else None)
@@ -350,6 +355,8 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
             if u:
                 send_home(u, now)
                 emit("unit", f"{u['id']} free again" + (", driving back to base (simulated)" if u["returning"] else ""), eid)
+        if status == "false_alarm":
+            notifier.app_cancelled(eid)
         if status == "false_alarm" and notifier.cancelled(eid, inc.get("device_id")):
             emit("family", "CANCELLED follow-up queued to the emergency contact (ntfy)", eid)
         push_fleet()
@@ -444,10 +451,11 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                  + ("full JSON values replace the SMS ones" if full else "kept the full JSON values"), eid)
 
         if not had_full or full:
-            inc["recommendation"] = recommend(inc, hospitals)
+            inc["recommendation"] = recommend(inc, hospitals, hospital_eta)
             rec = inc["recommendation"]
             h = rec["hospital"]
-            dest = f"{h['name']} ({h['straight_km']} km straight-line)" if h else "no hospital (see notes)"
+            road = f", about {h['eta_min']:g} min by road" if h and h["eta_source"] == "osrm" else ""
+            dest = f"{h['name']} ({h['straight_km']} km straight-line{road}; {h['trauma_label']})" if h else "no hospital (see notes)"
             emit("suggest", f"Suggested destination: {dest}; resources: {', '.join(rec['resources']) or 'standard'}"
                  + (f"; notes: {'; '.join(rec['notes'])}" if rec["notes"] else ""), eid)
             inc["route"] = None
@@ -463,6 +471,9 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                                "lat": inc.get("lat"), "lon": inc.get("lon"), "gps_fix": inc["gps_fix"],
                                "vehicle_label": f"{inc.get('device_id')} ({inc.get('vehicle_type')})"}):
                 emit("family", "Alert queued to the emergency contact (ntfy)", eid)
+            if notifier.app_alert(eid, inc.get("severity"), "SIMULATED" in str(inc.get("source") or "").upper()
+                                  or inc.get("source") == "VIRTUAL BOARD"):
+                emit("family", "Alert queued to phones with the CrashGuard app", eid)
             if not settings["auto_dispatch"]:
                 emit("offer", "Auto-dispatch is off: dispatcher assigns a unit by hand", eid)
             elif inc.get("severity") == "GREEN":
@@ -536,7 +547,7 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
                         "message": "Thank you. The control room already has this crash and its location."}
             inc.update(lat=round(lat, 6), lon=round(lon, 6), gps_fix=True, location_source="bystander phone")
             emit("bystander", f"Bystander shared the scene location ({acc_txt}) from the QR sticker", eid)
-            inc["recommendation"] = recommend(inc, hospitals)
+            inc["recommendation"] = recommend(inc, hospitals, hospital_eta)
             if settings["auto_dispatch"] and inc.get("severity") != "GREEN" and not inc["unit"]:
                 offer(inc, clock())
             persist()
@@ -816,6 +827,24 @@ def create_app(hospitals_csv=DEFAULT_CSV, router: Callable = routing.route, echo
     @app.get("/api/notify/log")
     async def notify_log():
         return notifier.log[-100:]
+
+    # ---- alerts in the CrashGuard phone app
+    @app.get("/phone")
+    async def phone_page():
+        return FileResponse(STATIC / "pages" / "phone.html")
+
+    @app.post("/api/app-alerts/code")
+    async def app_alerts_code():
+        return {"code": notifier.app_code(), "server": notifier.server}
+
+    @app.post("/api/app-alerts/test")
+    async def app_alerts_test():
+        return notifier.app_test()
+
+    @app.get("/api/app-alerts/qr.svg")
+    async def app_alerts_qr():
+        link = "crashguard://alerts?" + urlencode({"code": notifier.app_code(), "server": notifier.server})
+        return pages_mod.qr_response(link)
 
     def find_any(eid):
         """(kind, incident) from the alert intake or the digital twin."""
